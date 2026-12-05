@@ -144,7 +144,7 @@ def describe(region: Region, entry_id: str) -> Description:
     members = region.structures_under(entry_id) if group else [s.id for s in region.structures.values() if s.parent == entry_id]
     return Description(
         id=entry_id,
-        name=entry.name,
+        name=region.name_of(entry_id),
         kind=structure.kind if structure else "group",
         inside=[region.name_of(i) for i in above],
         article=article,
