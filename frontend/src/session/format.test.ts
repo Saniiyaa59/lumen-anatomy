@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import sample from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { centerlines } from "../centerlines.ts";
-import { atlasTitle, checkSession, parseSession, PART_KINDS } from "./format.ts";
+import sceneFixture from "../../../assets/fixtures/parts/scene_lad_blockage.json";
+import { atlasTitle, checkPart, checkSession, parseSession, PART_KINDS } from "./format.ts";
 
 /** A copy of the sample with one change made to it. */
 function broken(change: (session: any) => void): unknown {
@@ -15,7 +16,7 @@ const problemsWith = (change: (session: any) => void) => checkSession(broken(cha
 describe("the sample session", () => {
   it("fits the format", () => {
     expect(checkSession(sample)).toEqual([]);
-    expect(parseSession(sample).parts).toHaveLength(5);
+    expect(parseSession(sample).parts).toHaveLength(6);
   });
 
   it("has one part of every kind, so the player can be built against it", () => {
@@ -67,13 +68,13 @@ describe("checkSession", () => {
   });
 
   it("rejects a stretch that runs past the end of its piece", () => {
-    const problems = problemsWith((s) => (s.parts[3].answer.regions[0].to = 0.5));
+    const problems = problemsWith((s) => (s.parts[4].answer.regions[0].to = 0.5));
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain("session.parts[3].answer.regions[0]: from 0 to 0.5 is not a stretch of the piece");
+    expect(problems[0]).toContain("session.parts[4].answer.regions[0]: from 0 to 0.5 is not a stretch of the piece");
   });
 
   it("rejects a stretch written backwards", () => {
-    expect(problemsWith((s) => Object.assign(s.parts[3].answer.regions[0], { from: 0.04, to: 0.01 }))[0]).toContain("is not a stretch of the piece");
+    expect(problemsWith((s) => Object.assign(s.parts[4].answer.regions[0], { from: 0.04, to: 0.01 }))[0]).toContain("is not a stretch of the piece");
   });
 
   it("rejects a pulse that would have to run back toward the trunk", () => {
@@ -89,20 +90,20 @@ describe("checkSession", () => {
   });
 
   it("rejects a slider that starts off its track", () => {
-    expect(problemsWith((s) => (s.parts[2].start_at = 0.2))).toEqual([
-      "session.parts[2].start_at: 0.2 is outside the track (0 to 0.1145)",
+    expect(problemsWith((s) => (s.parts[3].start_at = 0.2))).toEqual([
+      "session.parts[3].start_at: 0.2 is outside the track (0 to 0.1145)",
     ]);
   });
 
   it("rejects a case with no correct place", () => {
-    expect(problemsWith((s) => (s.parts[3].answer.regions = []))).toEqual([
-      "session.parts[3].answer: must name at least one stretch of vessel or one structure",
+    expect(problemsWith((s) => (s.parts[4].answer.regions = []))).toEqual([
+      "session.parts[4].answer: must name at least one stretch of vessel or one structure",
     ]);
   });
 
   it("rejects a near miss that overlaps the correct answer", () => {
-    expect(problemsWith((s) => (s.parts[3].feedback.near_misses[1].regions[0].from = 0.03))).toEqual([
-      "session.parts[3].feedback.near_misses[1]: overlaps the correct answer",
+    expect(problemsWith((s) => (s.parts[4].feedback.near_misses[1].regions[0].from = 0.03))).toEqual([
+      "session.parts[4].feedback.near_misses[1]: overlaps the correct answer",
     ]);
   });
 
@@ -141,7 +142,7 @@ describe("checkSession", () => {
     const problems = problemsWith((s) => {
       s.parts[0].title = "";
       s.parts[0].view.side = "front";
-      s.parts[3].question = "";
+      s.parts[4].question = "";
     });
     expect(problems).toHaveLength(3);
   });
@@ -193,5 +194,50 @@ describe("the name shown for an atlas source", () => {
   it("falls back to the entry's name with no link, or a link that is not a Wikipedia article", () => {
     expect(atlasTitle({ article: "Left ventricle", url: null })).toBe("Left ventricle");
     expect(atlasTitle({ article: "Left ventricle", url: "https://example.org/heart" })).toBe("Left ventricle");
+  });
+});
+
+describe("a scene", () => {
+  /** The sample scene with one change made to it, and what the check finds. */
+  const sceneProblems = (change: (scene: any) => void = () => {}) => {
+    const copy = structuredClone(sceneFixture);
+    change(copy);
+    return checkPart(copy);
+  };
+
+  it("fits the format, the same scene the backend tests", () => {
+    expect(sceneProblems()).toEqual([]);
+  });
+
+  it("needs two to eight beats, each doing something, for at most 90 s", () => {
+    expect(sceneProblems((s) => s.beats.splice(1))).toEqual(["part.beats: must have 2 to 8 beats"]);
+    expect(sceneProblems((s) => (s.beats[1].actions = []))).toEqual(["part.beats[1]: a beat must move the camera, do something or say something"]);
+    expect(sceneProblems((s) => (s.beats[0].seconds = 0.5))).toEqual(["part.beats[0].seconds: must be 1 to 20"]);
+    expect(sceneProblems((s) => s.beats.push(...Array(5).fill({ ...s.beats[1], seconds: 20 })))).toEqual(["part.beats: last 115 s; a scene may last at most 90 s"]);
+  });
+
+  it("checks every action against the model", () => {
+    expect(
+      sceneProblems((s) => {
+        s.beats[0].actions[0].structures = ["cardiac_veins"];
+        s.beats[0].actions[0].role = "loud";
+        s.beats[1].actions[0].from.piece = "left_coronary_artery.9";
+        s.beats[2].actions[3].opacity = 2;
+        s.beats[2].actions.push({ do: "block", at: { piece: "anterior_interventricular_artery.0", at: 0.05 } });
+        s.beats[2].actions.push({ do: "spin" });
+      }),
+    ).toEqual([
+      'part.beats[0].actions[0].structures[0]: "cardiac_veins" is not a structure in this region',
+      "part.beats[0].actions[0].role: must be one of focus, compare",
+      'part.beats[1].actions[0].from.piece: "left_coronary_artery.9" is not a centre-line piece in this region',
+      "part.beats[2].actions: may have at most 6 actions",
+      "part.beats[2].actions[3].opacity: must be 0 to 1",
+      "part.beats[2].actions[6].do: must be one of tint, untint, fade, label, unlabel, pulse, block",
+      "part.beats[2].actions: a beat may have one blockage, not 2",
+    ]);
+  });
+
+  it("lets a fade name a group", () => {
+    expect(sceneProblems((s) => (s.beats[2].actions[3].structures = ["cardiac_veins"]))).toEqual([]);
   });
 });

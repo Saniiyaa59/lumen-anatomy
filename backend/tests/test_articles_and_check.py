@@ -94,7 +94,7 @@ def test_articles_can_be_read_from_any_file(tmp_path):
 
 def test_the_sample_refers_only_to_real_things():
     assert check_session(load_sample(), region, articles) == []
-    assert [check_part(part, region, articles) for part in load_sample().parts] == [[], [], [], [], []]
+    assert [check_part(part, region, articles) for part in load_sample().parts] == [[]] * len(load_sample().parts)
 
 
 def test_check_names_a_structure_that_does_not_exist():
@@ -116,10 +116,10 @@ def test_check_names_a_piece_that_does_not_exist_and_a_distance_off_its_piece():
     missing = changed(lambda s: s["parts"][1]["from"].update(piece="left_coronary_artery.7"))
     assert check_session(missing, region) == ['session.parts[1].from.piece: "left_coronary_artery.7" is not a centre-line piece in this region']
 
-    too_far = changed(lambda s: s["parts"][2]["track"].update(to=0.5))
+    too_far = changed(lambda s: s["parts"][3]["track"].update(to=0.5))
     problems = check_session(too_far, region)
     assert len(problems) == 1
-    assert problems[0].startswith("session.parts[2].track: from 0.0 to 0.5 is not a stretch of the piece")
+    assert problems[0].startswith("session.parts[3].track: from 0.0 to 0.5 is not a stretch of the piece")
 
 
 def test_check_refuses_a_pulse_that_would_run_back_toward_the_trunk():
@@ -150,14 +150,14 @@ def test_check_catches_an_article_that_does_not_exist_or_a_link_that_is_not_its_
 
 def test_check_lists_every_problem_and_covers_feedback_zones_and_the_summary():
     def several(s):
-        s["parts"][2]["zones"][0]["regions"][0]["piece"] = "nowhere.0"
-        s["parts"][3]["feedback"]["near_misses"][2]["structures"] = ["spleen"]
+        s["parts"][3]["zones"][0]["regions"][0]["piece"] = "nowhere.0"
+        s["parts"][4]["feedback"]["near_misses"][2]["structures"] = ["spleen"]
         s["summary"]["sources"][0]["article"] = "Nothing"
 
     problems = check_session(changed(several), region, articles)
     assert [p.split(":")[0] for p in problems] == [
-        "session.parts[2].zones[0].regions[0].piece",
-        "session.parts[3].feedback.near_misses[2].structures[0]",
+        "session.parts[3].zones[0].regions[0].piece",
+        "session.parts[4].feedback.near_misses[2].structures[0]",
         "session.summary.sources[0].article",
     ]
 

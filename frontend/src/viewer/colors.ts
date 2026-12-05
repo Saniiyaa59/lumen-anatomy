@@ -27,6 +27,8 @@ export const SELECTED_COLOR = 0xffc93c
 
 /** Tint for structures a session points out. */
 export const HIGHLIGHT_COLOR = 0x39e6ff
+/** Tint for structures a scene sets against the ones it points out. */
+export const COMPARE_COLOR = 0xc77dff
 
 // Colors painted along vessels during a session.
 /** What lies beyond a damage point, and the point itself. */

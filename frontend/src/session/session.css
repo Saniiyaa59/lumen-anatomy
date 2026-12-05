@@ -433,6 +433,59 @@ a.source:hover {
   accent-color: #fff3b0;
 }
 
+/* A scene's step controls: back, play or pause, next, and a dot per step. */
+.scene-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.scene-controls > button {
+  min-width: 32px;
+  padding: 4px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  font: inherit;
+  color: #e8ecef;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+
+.scene-controls > button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.scene-controls > button:disabled {
+  color: rgba(232, 236, 239, 0.3);
+  cursor: default;
+}
+
+.scene-dots {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.scene-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.scene-dot[data-state='seen'] {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.scene-dot[data-state='current'] {
+  border-color: #39e6ff;
+  background: #39e6ff;
+}
+
 /* Text that changes as the slider moves. */
 .statement-live {
   margin: 12px 0 0;

@@ -55,7 +55,7 @@ describe("HistoryStore", () => {
     const player = new PlayerStore();
     const history = new HistoryStore(player, fakeStorage());
     const runId = startAt(player, 1000);
-    player.goTo(2);
+    player.goTo(3);
     player.setDamage(0.03);
     player.close();
     expect(player.getState().session).toBeNull();

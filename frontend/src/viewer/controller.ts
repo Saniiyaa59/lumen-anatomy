@@ -14,7 +14,7 @@ import {
 import type { ClickPlace, SelectionStore } from "../selection/store.ts";
 import type { Side } from "../session/format.ts";
 import type { VisibilityStore } from "../visibility/store.ts";
-import { baseColor, HIGHLIGHT_COLOR, SELECTED_COLOR } from "./colors.ts";
+import { baseColor, COMPARE_COLOR, HIGHLIGHT_COLOR, SELECTED_COLOR } from "./colors.ts";
 import { LabelLayer } from "./labels.ts";
 
 /** The model is scaled so its longest side is this many world units. */
@@ -128,6 +128,8 @@ const SELECTED_TINT = new THREE.Color(SELECTED_COLOR);
 const SELECTED_EMISSIVE = new THREE.Color(SELECTED_COLOR).multiplyScalar(0.3);
 const HIGHLIGHT_TINT = new THREE.Color(HIGHLIGHT_COLOR);
 const HIGHLIGHT_EMISSIVE = new THREE.Color(HIGHLIGHT_COLOR).multiplyScalar(0.25);
+const COMPARE_TINT = new THREE.Color(COMPARE_COLOR);
+const COMPARE_EMISSIVE = new THREE.Color(COMPARE_COLOR).multiplyScalar(0.25);
 
 /** For each vertex of a vessel's mesh: which piece of the centre line it surrounds, and how far along. */
 interface VertexPlaces {
@@ -221,6 +223,12 @@ export class SceneController {
   private readonly paints = new Map<string, Paint>();
   /** Structures a session is pointing out; drawn tinted, like a softer selection. */
   private highlighted: ReadonlySet<string> = new Set();
+  /** Structures a scene sets against the highlighted ones; drawn in a second tint. */
+  private compared: ReadonlySet<string> = new Set();
+  /** Structures whose label a scene shows at full strength. */
+  private labelled: ReadonlySet<string> = new Set();
+  /** Structures drawn see-through, by opacity (0 to 1). Every other structure is opaque. */
+  private seeThrough: ReadonlyMap<string, number> = new Map();
   private hoveredId: string | null = null;
   /** Latest cursor position waiting for a hover test on the next frame. */
   private pendingHover: { clientX: number; clientY: number } | null = null;
@@ -361,6 +369,35 @@ export class SceneController {
   setHighlighted(structureIds: Iterable<string>): void {
     this.highlighted = new Set(structureIds);
     this.refreshVisuals();
+  }
+
+  /** Tint these structures in the compare color, against the highlighted ones. Replaces the previous set. */
+  setCompared(structureIds: Iterable<string>): void {
+    this.compared = new Set(structureIds);
+    this.refreshVisuals();
+  }
+
+  /** Draw these structures' labels at full strength. Replaces the previous set. */
+  setLabelled(structureIds: Iterable<string>): void {
+    this.labelled = new Set(structureIds);
+    this.refreshVisuals();
+  }
+
+  /** Draw these structures see-through, by opacity from 0 to 1. Every structure not named is drawn opaque. */
+  setSeeThrough(opacities: ReadonlyMap<string, number>): void {
+    this.seeThrough = new Map(opacities);
+    for (const [structureId, visual] of this.visuals) {
+      const opacity = this.seeThrough.get(structureId) ?? 1;
+      const transparent = opacity < 1;
+      const { material } = visual;
+      if (material.transparent !== transparent) {
+        material.transparent = transparent;
+        // A see-through surface must not hide what is behind it from the depth test.
+        material.depthWrite = !transparent;
+        material.needsUpdate = true;
+      }
+      material.opacity = opacity;
+    }
   }
 
   /**
@@ -715,6 +752,9 @@ export class SceneController {
       } else if (this.highlighted.has(structureId)) {
         material.color.copy(visual.baseColor).lerp(HIGHLIGHT_TINT, 0.7);
         material.emissive.copy(HIGHLIGHT_EMISSIVE);
+      } else if (this.compared.has(structureId)) {
+        material.color.copy(visual.baseColor).lerp(COMPARE_TINT, 0.7);
+        material.emissive.copy(COMPARE_EMISSIVE);
       } else {
         material.color.copy(visual.baseColor);
         material.emissive.setScalar(0);
@@ -724,6 +764,7 @@ export class SceneController {
     }
     if (this.hoveredId) selected.add(this.hoveredId);
     this.highlighted.forEach((id) => selected.add(id));
+    this.labelled.forEach((id) => selected.add(id));
     this.labels.setEmphasized(selected);
   };
 

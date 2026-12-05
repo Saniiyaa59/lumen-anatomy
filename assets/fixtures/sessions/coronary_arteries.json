@@ -18,6 +18,7 @@
   "plan": [
     { "part_id": "origins", "title": "Where the two coronary arteries start", "kind": "demonstration" },
     { "part_id": "left-divides", "title": "How the left coronary artery divides", "kind": "pulse" },
+    { "part_id": "watch-the-branches", "title": "Watch: the two branches and a blockage", "kind": "scene" },
     { "part_id": "block-the-lad", "title": "What a blockage cuts off", "kind": "damage_slider" },
     { "part_id": "case-septum", "title": "Case: find the blockage", "kind": "click_case" },
     { "part_id": "name-the-artery", "title": "Name the artery", "kind": "multiple_choice" }
@@ -80,6 +81,62 @@
             "article": "Circumflex artery of heart",
             "url": "https://en.wikipedia.org/wiki/Circumflex_branch_of_left_coronary_artery"
           }
+        }
+      ]
+    },
+    {
+      "id": "watch-the-branches",
+      "kind": "scene",
+      "title": "Watch: the two branches and a blockage",
+      "view": { "look_at": ["anterior_interventricular_artery", "circumflex_artery_of_heart"], "side": "anterior" },
+      "hide": ["pulmonary_trunk"],
+      "statements": [],
+      "beats": [
+        {
+          "view": null,
+          "actions": [
+            { "do": "tint", "structures": ["anterior_interventricular_artery"], "role": "focus" },
+            { "do": "tint", "structures": ["circumflex_artery_of_heart"], "role": "compare" },
+            { "do": "label", "structures": ["anterior_interventricular_artery", "circumflex_artery_of_heart"] }
+          ],
+          "statements": [
+            {
+              "text": "After 10 to 25 mm the left coronary artery divides into the anterior interventricular artery, also called the left anterior descending artery or LAD, and the circumflex artery.",
+              "source": { "type": "atlas", "article": "Left coronary artery", "url": "https://en.wikipedia.org/wiki/Left_coronary_artery" }
+            }
+          ],
+          "seconds": 7
+        },
+        {
+          "view": null,
+          "actions": [{ "do": "pulse", "from": { "piece": "left_coronary_artery.0", "at": 0.001 }, "to": null }],
+          "statements": [
+            {
+              "text": "The circumflex artery curves to the left around the heart in the coronary sulcus.",
+              "source": {
+                "type": "atlas",
+                "article": "Circumflex artery of heart",
+                "url": "https://en.wikipedia.org/wiki/Circumflex_branch_of_left_coronary_artery"
+              }
+            }
+          ],
+          "seconds": 6
+        },
+        {
+          "view": { "look_at": ["anterior_interventricular_artery"], "side": null },
+          "actions": [
+            { "do": "untint", "structures": ["circumflex_artery_of_heart"] },
+            { "do": "unlabel", "structures": ["circumflex_artery_of_heart"] },
+            { "do": "fade", "structures": ["circumflex_artery_of_heart"], "opacity": 0.35 },
+            { "do": "block", "at": { "piece": "anterior_interventricular_artery.0", "at": 0.02 } }
+          ],
+          "statements": [
+            {
+              "text": "Coronary arteries work as end arteries: when one is blocked, the muscle it supplies usually cannot get enough blood from another branch.",
+              "source": { "type": "atlas", "article": "Coronary circulation", "url": "https://en.wikipedia.org/wiki/Coronary_circulation" }
+            }
+          ],
+          "seconds": 8
         }
       ]
     },

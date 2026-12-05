@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Working } from "../api.ts";
 import type { ClickPlace } from "../selection/store.ts";
-import type { Answer, ChoiceAnswer, ClickAnswer, ClickCase, MultipleChoice, Part, PlanItem, Question, SessionInPlay, Statement, Summary } from "./format.ts";
+import type { Answer, ChoiceAnswer, ClickAnswer, ClickCase, MultipleChoice, Part, PlanItem, Question, Scene, SessionInPlay, Statement, Summary } from "./format.ts";
 import { grade, type Clicked } from "./grade.ts";
 
 /** How a click case or a multiple-choice question stands for the student. */
@@ -67,6 +67,10 @@ export interface PlayerState {
   readonly reached: number;
   /** Where the damage point sits on each slider part, by part id. */
   readonly damage: Readonly<Record<string, number>>;
+  /** Which beat each scene is on, by part id, counted from 0. A scene not yet opened is on its first. */
+  readonly beats: Readonly<Record<string, number>>;
+  /** Scenes the student has paused, by part id. A scene plays on its own unless paused. */
+  readonly paused: Readonly<Record<string, boolean>>;
   /** How each click case and multiple-choice question stands, by part id. */
   readonly outcomes: Readonly<Record<string, CaseOutcome>>;
   /** Every click on a case and pick on a question, oldest first, in the shape sent to the backend. */
@@ -88,6 +92,8 @@ export const IDLE: PlayerState = {
   index: 0,
   reached: 0,
   damage: {},
+  beats: {},
+  paused: {},
   outcomes: {},
   answers: [],
   messages: [],
@@ -111,6 +117,15 @@ export function currentPart(state: PlayerState): Part | null {
 }
 
 /** True while a case is waiting for a click: not yet answered correctly, and the answer not shown. */
+/** The scene on screen and which beat it is on, or null when the part on screen is not a scene. */
+export function currentBeat(state: PlayerState): { scene: Scene; beat: number; paused: boolean } | null {
+  const part = currentPart(state);
+  if (part?.kind !== "scene") return null;
+  // A history entry saved before scenes existed has neither field.
+  const beat = Math.max(0, Math.min(part.beats.length - 1, state.beats?.[part.id] ?? 0));
+  return { scene: part, beat, paused: state.paused?.[part.id] ?? false };
+}
+
 export function caseIsOpen(state: PlayerState): boolean {
   const part = currentPart(state);
   if (part?.kind !== "click_case") return false;
@@ -314,6 +329,33 @@ export class PlayerStore {
     const clamped = Math.max(part.track.from, Math.min(part.track.to, at));
     if (clamped === this.damageAt()) return;
     this.update({ ...this.state, damage: { ...this.state.damage, [part.id]: clamped } });
+  }
+
+  /** Go to a beat of the scene on screen, kept inside the scene. */
+  setBeat(beat: number): void {
+    const current = currentBeat(this.state);
+    if (!current) return;
+    const clamped = Math.max(0, Math.min(current.scene.beats.length - 1, beat));
+    if (clamped === current.beat) return;
+    this.update({ ...this.state, beats: { ...this.state.beats, [current.scene.id]: clamped } });
+  }
+
+  /** Pause the scene on screen, or let it play on its own again. */
+  setPaused(paused: boolean): void {
+    const current = currentBeat(this.state);
+    if (!current || current.paused === paused) return;
+    this.update({ ...this.state, paused: { ...this.state.paused, [current.scene.id]: paused } });
+  }
+
+  /** Play the scene on screen again from its first beat. */
+  replay(): void {
+    const current = currentBeat(this.state);
+    if (!current) return;
+    this.update({
+      ...this.state,
+      beats: { ...this.state.beats, [current.scene.id]: 0 },
+      paused: { ...this.state.paused, [current.scene.id]: false },
+    });
   }
 
   /**
