@@ -1,10 +1,11 @@
 import "../session/session.css";
 import { Fragment, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
-import { getTutorSource, type Working } from "../api.ts";
+import { getLearnerMemory, getTutorSource, type Working } from "../api.ts";
 import { selectionStore } from "../selection/store.ts";
 import { askOptions, atlasTitle, parseSession, type ClickCase, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
 import { inTarget } from "../session/grade.ts";
+import { lastTime, type LastTime } from "../session/lastTime.ts";
 import { liveSessions } from "../session/live.ts";
 import { currentBeat, currentPart, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
 
@@ -499,16 +500,35 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
   );
 }
 
+/** A reminder of what the student got wrong last time, with a way to go over it. */
+function LastTimeNote({ remembered }: { remembered: LastTime }) {
+  return (
+    <div className="thread-last-time" role="note">
+      <p>
+        {remembered.line}
+        {remembered.more > 0 && ` And ${remembered.more} more ${remembered.more === 1 ? "mistake" : "mistakes"} that day.`}
+      </p>
+      <button type="button" className="thread-suggestion" onClick={() => startSession(remembered.request, null)}>
+        Go over {remembered.more > 0 ? "them" : "it"} again
+      </button>
+    </div>
+  );
+}
+
 /** Shown before any session: what the tutor does and how to begin. */
 function StartScreen({ state }: { state: PlayerState }) {
   // Whether the backend builds sessions with Claude or hands out its sample; unknown until it answers.
   const [source, setSource] = useState<"sample" | "agent" | null>(null);
+  // The student's latest mistakes, if the backend remembers any (backend/app/learners.py).
+  const [remembered, setRemembered] = useState<LastTime | null>(null);
   useEffect(() => {
     let cancelled = false;
     getTutorSource().then(
       (found) => !cancelled && setSource(found),
       () => undefined,
     );
+    // Read again each time the start screen opens, so it includes the session just finished.
+    void getLearnerMemory().then((memory) => !cancelled && setRemembered(lastTime(memory)));
     return () => {
       cancelled = true;
     };
@@ -517,6 +537,7 @@ function StartScreen({ state }: { state: PlayerState }) {
     <div className="thread-start">
       <h2>What do you need to be ready for?</h2>
       <p>Tell the tutor a topic. It builds a study session on the model: it shows, asks you to click where, and explains from your notes and the atlas.</p>
+      {remembered && !state.pending && <LastTimeNote remembered={remembered} />}
       <button type="button" className="thread-suggestion" disabled={state.pending} onClick={() => startSession(SUGGESTION, null)}>
         Blood supply of the heart
       </button>

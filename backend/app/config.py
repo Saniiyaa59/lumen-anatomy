@@ -9,7 +9,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
+    # An empty line in .env (SESSION_DAYS=, as .env.example has) means the default, not "".
+    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore", env_ignore_empty=True)
 
     frontend_origin: str = "http://localhost:5173"
     registry_path: Path = REPO_ROOT / "assets" / "structures.json"
@@ -23,6 +24,8 @@ class Settings(BaseSettings):
     # Where study sessions are saved, so they survive a restart, and how many days an untouched one is kept.
     sessions_db: Path = REPO_ROOT / "data" / "lumen.db"
     session_days: float = 30
+    # How many days the tutor keeps what it remembers about a student (learners.py) after their last session.
+    learner_days: float = 180
 
 
 settings = Settings()

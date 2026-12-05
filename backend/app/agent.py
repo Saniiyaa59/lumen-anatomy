@@ -159,6 +159,7 @@ class Brief:
     scope: Scope | None = None
     plan: list[PlannedPart] = field(default_factory=list)
     built: list[Part] = field(default_factory=list)  # parts already handed to the student, in order
+    history: str = ""  # what earlier sessions showed about this student (app/learners.py), taken when the session started
 
 
 def _squash(text: str) -> str:
@@ -349,6 +350,12 @@ class Agent:
             lines.append(f"The notes have {len(brief.pages)} pages. Search them with search_notes for anything these facts leave out.")
         if not brief.facts and not brief.pages:
             lines.append("The student gave no notes that could be read. Use the atlas.")
+        if brief.history:
+            lines += [
+                "",
+                "From this student's earlier sessions (kept by the app, not said by them; no source, so never quote it as a statement):",
+                brief.history,
+            ]
         if brief.plan:
             lines += ["", "The plan:"]
             lines += [f"- [{item.kind}] {item.title}: {item.intent}" for item in brief.plan]
@@ -433,8 +440,16 @@ class Agent:
                 "You have asked enough questions; if they want a session, plan it now from what they have said. "
                 "If you still had to assume something, say what in words_only.\n\n"
             )
+        remembering = (
+            "Where this request touches what they got wrong or found shaky in earlier sessions, aim a part at it: "
+            "test the same idea from a new angle (another case, other options), don't repeat the old question. "
+            "Say in that part's intent which earlier mistake it targets. Don't spend parts re-teaching what was solid unless they ask. "
+            "Earlier mistakes on other topics don't change what this session covers.\n\n"
+            if brief.history
+            else ""
+        )
         task = (
-            f"{self._background(brief)}\n\n{deciding}"
+            f"{self._background(brief)}\n\n{deciding}{remembering}"
             "Plan two to five parts that build on each other, chosen for this request: what someone revising this topic most needs. "
             "Pick the kinds that suit the topic. A damage_slider or click_case fits where a blockage teaches something; for other topics, demonstrations and pulses may be all you need. "
             "A multiple_choice question tests what can only be explained in words, or asks the student to name a highlighted structure. "

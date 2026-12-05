@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
+from app.learners import router as learners_router
 from app.registry import get_registry
 from app.schemas import CommandRequest, CommandResponse
 from app.sessions import router as sessions_router
@@ -9,6 +10,7 @@ from app.stub import stub_response
 
 app = FastAPI(title="Lumen API")
 app.include_router(sessions_router)
+app.include_router(learners_router)
 
 app.add_middleware(
     CORSMiddleware,

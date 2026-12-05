@@ -668,6 +668,23 @@ a.source:hover {
   cursor: pointer;
 }
 
+/* On the start screen: what the student got wrong last time. */
+.thread-last-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-left: 3px solid #f0b429;
+  border-radius: 6px;
+  background: rgba(240, 180, 41, 0.08);
+}
+
+.thread-last-time p {
+  margin: 0;
+  color: #e8ecef;
+}
+
 .thread-suggestion:hover {
   background: var(--fill-2);
 }
