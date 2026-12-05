@@ -15,6 +15,7 @@ tries again. After a few failures the part is given up on.
 
 import logging
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, Sequence
@@ -41,6 +42,7 @@ EXTRA_PREFIX = "extra"  # starts the id of a part the agent added after a wrong 
 MIN_QUOTE_CHARS = 20
 # An answer to a question before planning that only says "something else": "Other", "Other (please say)", "None of these".
 _OTHER = re.compile(r"(others?|something else|none of (these|the above))(\s*[(:,.…-].*)?", re.IGNORECASE)
+MAX_NOTEBOOK = 30  # checked quotes kept per session for later work to reuse, newest kept
 CLICK_TOLERANCE = 0.002  # metres past the end of an answer region that still count
 
 
@@ -140,11 +142,40 @@ class ChatAnswer:
 
 
 @dataclass
+class Checked:
+    """A quote the code has confirmed is in its source word for word, kept so later work can reuse it without looking it up again."""
+
+    source: Literal["atlas", "notes"]
+    quote: str
+    article: str | None = None  # atlas
+    page: int | None = None  # notes
+    said: str = ""  # the statement it backed, or what the planner meant it for
+
+    def same_as(self, other: "Checked") -> bool:
+        return (self.source, self.article, self.page, _squash(self.quote)) == (other.source, other.article, other.page, _squash(other.quote))
+
+    def as_evidence(self) -> str:
+        """How the agent is shown it: ready to copy into a statement's source."""
+        where = f'atlas, article "{self.article}"' if self.source == "atlas" else f"notes, page {self.page}"
+        backed = f" (used for: {self.said})" if self.said else ""
+        return f'- {where}: "{self.quote}"{backed}'
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "Checked":
+        return cls(**data)
+
+
+@dataclass
 class PlannedPart:
     part_id: str
     title: str
     kind: PartKind
     intent: str  # the agent's own note of what the part should teach
+    evidence: list[Checked] = field(default_factory=list)  # quotes the planner read and checked for this part
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "PlannedPart":
+        return cls(**{**data, "evidence": [Checked.from_json(e) for e in data.get("evidence", [])]})
 
 
 @dataclass
@@ -159,6 +190,8 @@ class Brief:
     scope: Scope | None = None
     plan: list[PlannedPart] = field(default_factory=list)
     built: list[Part] = field(default_factory=list)  # parts already handed to the student, in order
+    history: str = ""  # what earlier sessions showed about this student (app/learners.py), taken when the session started
+    notebook: list[Checked] = field(default_factory=list)  # quotes accepted in work handed in this session, oldest first, for later work to reuse
 
 
 def _squash(text: str) -> str:
@@ -195,6 +228,7 @@ class Agent:
         self.articles = articles
         self.usage = usage or Usage()
         self.progress = Progress()  # what it is doing now, for the student to read while they wait
+        self._noting = threading.Lock()  # parts built side by side add to one notebook
         listing = [f"{group.id} | {group.name} | group | {group.parent or '-'}" for group in region.groups.values()]
         listing += [f"{s.id} | {s.name} | {s.kind} | {s.parent or '-'}" for s in region.structures.values()]
         self.system = SYSTEM.format(region_name=region.name.lower(), structure_list="\n".join(listing))
@@ -349,6 +383,18 @@ class Agent:
             lines.append(f"The notes have {len(brief.pages)} pages. Search them with search_notes for anything these facts leave out.")
         if not brief.facts and not brief.pages:
             lines.append("The student gave no notes that could be read. Use the atlas.")
+        if brief.notebook:
+            lines += [
+                "",
+                "Quotes already checked against their source in this session. To back a statement with one, copy it exactly into the source; there is no need to read the article or page again:",
+                *(checked.as_evidence() for checked in brief.notebook),
+            ]
+        if brief.history:
+            lines += [
+                "",
+                "From this student's earlier sessions (kept by the app, not said by them; no source, so never quote it as a statement):",
+                brief.history,
+            ]
         if brief.plan:
             lines += ["", "The plan:"]
             lines += [f"- [{item.kind}] {item.title}: {item.intent}" for item in brief.plan]
@@ -433,12 +479,21 @@ class Agent:
                 "You have asked enough questions; if they want a session, plan it now from what they have said. "
                 "If you still had to assume something, say what in words_only.\n\n"
             )
+        remembering = (
+            "Where this request touches what they got wrong or found shaky in earlier sessions, aim a part at it: "
+            "test the same idea from a new angle (another case, other options), don't repeat the old question. "
+            "Say in that part's intent which earlier mistake it targets. Don't spend parts re-teaching what was solid unless they ask. "
+            "Earlier mistakes on other topics don't change what this session covers.\n\n"
+            if brief.history
+            else ""
+        )
         task = (
-            f"{self._background(brief)}\n\n{deciding}"
+            f"{self._background(brief)}\n\n{deciding}{remembering}"
             "Plan two to five parts that build on each other, chosen for this request: what someone revising this topic most needs. "
             "Pick the kinds that suit the topic. A damage_slider or click_case fits where a blockage teaches something; for other topics, demonstrations and pulses may be all you need. "
             "A multiple_choice question tests what can only be explained in words, or asks the student to name a highlighted structure. "
             "Look at the structures you intend to use with `describe` and `branches_of` first, so the plan fits what the model has. "
+            "If you read atlas articles or notes pages while planning, give each part the quotes it will need in its `evidence`, so its builder can skip those lookups. "
             "Hand the plan in with submit_plan."
         )
 
@@ -461,6 +516,7 @@ class Agent:
             if not isinstance(parts, list) or not 2 <= len(parts) <= 5:
                 raise _Rejected(["parts: plan between two and five parts"])
             planned, problems = _read_parts(parts, lambda index, title: f"p{index + 1}-{_slug(title)}")
+            self._with_planned_evidence(brief, planned, parts)
             try:
                 scope = Scope(can_show=raw.get("can_show") or [], words_only=raw.get("words_only") or [])
             except ValidationError:
@@ -479,15 +535,26 @@ class Agent:
 
     def build(self, brief: Brief, item: PlannedPart) -> Part:
         """Build one planned part, checked. Raises AgentError if nothing acceptable came after several tries."""
+        planned = (
+            "Quotes the planner already checked for this part (copy one exactly into a source to use it; look up anything else you need):\n"
+            + "\n".join(checked.as_evidence() for checked in item.evidence)
+            + "\n\n"
+            if item.evidence
+            else ""
+        )
         task = (
             f"{self._background(brief)}\n\n"
             f'Build this part now: [{item.kind}] "{item.title}". What it should teach: {item.intent}\n\n'
+            f"{planned}"
             f"Look up what you need, making all the lookups you already know you need in the same turn, then hand it in with {SUBMIT_PART_TOOLS[item.kind]['name']}. Leave view.side out: the code chooses the view."
         )
         return self._work(task, SUBMIT_PART_TOOLS[item.kind], lambda raw: self._accept_part(brief, item, raw), stage=f"part {item.part_id}", brief=brief, doing=f"Building “{item.title}”")
 
-    def _source(self, brief: Brief, evidence: Any, path: str, problems: list[str]) -> dict | None:
-        """Turn the agent's evidence for a statement into a session source, or record why it is not good enough."""
+    def _source(self, brief: Brief, evidence: Any, path: str, problems: list[str], found: list[Checked] | None = None, said: str = "") -> dict | None:
+        """Turn the agent's evidence for a statement into a session source, or record why it is not good enough.
+
+        A quote that passes is added to `found`, if given, for the notebook.
+        """
         kind = evidence.get("type") if isinstance(evidence, dict) else None
         if kind == "model":
             return {"type": "model"}
@@ -503,6 +570,8 @@ class Agent:
                 elif not notes.quoted_on(brief.pages, page, quote):
                     problems.append(f"{path}.quote: this is not on page {page} of the notes word for word; read the page with read_notes_page and copy the sentence exactly")
                 else:
+                    if found is not None:
+                        found.append(Checked("notes", quote.strip(), page=page, said=said))
                     return {"type": "notes", "file": brief.notes_file or "notes.pdf", "page": page}
                 return None
             fact = next((f for f in brief.facts if f.number == evidence.get("fact")), None)
@@ -520,25 +589,62 @@ class Agent:
             elif _squash(quote) not in _squash(article.text):
                 problems.append(f'{path}.quote: this is not in "{article.key}" word for word; read the article and copy the sentence exactly')
             else:
+                if found is not None:
+                    found.append(Checked("atlas", quote.strip(), article=evidence["article"], said=said))
                 return {"type": "atlas", "article": evidence["article"], "url": article.url}
             return None
         problems.append(f"{path}.type: must be atlas, notes or model")
         return None
 
-    def _with_sources(self, brief: Brief, value: Any, path: str, problems: list[str]) -> Any:
-        """A copy of what was handed in, with every statement's evidence replaced by a checked source."""
+    def _with_sources(self, brief: Brief, value: Any, path: str, problems: list[str], found: list[Checked] | None = None) -> Any:
+        """A copy of what was handed in, with every statement's evidence replaced by a checked source. Quotes that pass go in `found`."""
         if isinstance(value, list):
-            return [self._with_sources(brief, item, f"{path}[{index}]", problems) for index, item in enumerate(value)]
+            return [self._with_sources(brief, item, f"{path}[{index}]", problems, found) for index, item in enumerate(value)]
         if not isinstance(value, dict):
             return value
         if "text" in value and "source" in value:
-            source = self._source(brief, value["source"], f"{path}.source", problems)
+            source = self._source(brief, value["source"], f"{path}.source", problems, found, said=str(value["text"]))
             return {"text": value["text"], "source": source or {"type": "model"}}
-        return {key: self._with_sources(brief, item, f"{path}.{key}", problems) for key, item in value.items()}
+        return {key: self._with_sources(brief, item, f"{path}.{key}", problems, found) for key, item in value.items()}
+
+    def _note(self, brief: Brief, found: list[Checked]) -> None:
+        """Add quotes from accepted work to the session's notebook, once each, keeping the newest MAX_NOTEBOOK."""
+        with self._noting:
+            for checked in found:
+                if not any(checked.same_as(kept) for kept in brief.notebook):
+                    brief.notebook.append(checked)
+            del brief.notebook[:-MAX_NOTEBOOK]
+
+    def _planned_evidence(self, brief: Brief, raw: Any) -> list[Checked]:
+        """The quotes a planner gave for one part, keeping only those really in their source.
+
+        A wrong one is dropped rather than sent back: the plan is fine without it,
+        and its builder would look the fact up anyway.
+        """
+        items = raw.get("evidence") if isinstance(raw, dict) else None
+        if not isinstance(items, list):
+            return []
+        kept: list[Checked] = []
+        for item in items[:6]:
+            if not isinstance(item, dict):
+                continue
+            found: list[Checked] = []
+            self._source(brief, {k: v for k, v in item.items() if k != "for"}, "evidence", [], found, said=str(item.get("for", "")).strip())
+            kept += [checked for checked in found if not any(checked.same_as(k) for k in kept)]
+        if len(kept) < len(items):
+            log.info("planner gave %d quotes for a part; %d were in their source", len(items), len(kept))
+        return kept
+
+    def _with_planned_evidence(self, brief: Brief, planned: list["PlannedPart"], raw_parts: Any) -> None:
+        """Attach to each planned part the checked quotes the planner gave for it. Call only when every part was read."""
+        if isinstance(raw_parts, list) and len(raw_parts) == len(planned):
+            for item, raw in zip(planned, raw_parts):
+                item.evidence = self._planned_evidence(brief, raw)
 
     def _accept_part(self, brief: Brief, item: PlannedPart, raw: dict) -> Part:
         problems: list[str] = []
-        draft = self._with_sources(brief, raw, "part", problems)
+        found: list[Checked] = []
+        draft = self._with_sources(brief, raw, "part", problems, found)
         # The title is the one the student already saw in the plan, whatever the agent calls the part now.
         draft.update(id=item.part_id, kind=item.kind, title=item.title)
         draft.setdefault("statements", [])  # a case tells its story in its own fields
@@ -574,6 +680,7 @@ class Agent:
             problems += seeing
         if problems:
             raise _Rejected(problems)
+        self._note(brief, found)
         return part
 
     def _ungroup(self, ids: Any) -> Any:
@@ -671,7 +778,8 @@ class Agent:
         drafts = raw.get("statements")
         if not isinstance(drafts, list) or not 1 <= len(drafts) <= 4:
             raise _Rejected(["statements: give one to four"])
-        checked = self._with_sources(brief, drafts, "statements", problems)
+        found: list[Checked] = []
+        checked = self._with_sources(brief, drafts, "statements", problems, found)
         statements: list[Statement] = []
         for index, draft in enumerate(checked):
             try:
@@ -684,10 +792,12 @@ class Agent:
         if raw.get("new_plan"):
             taken = {item.part_id for item in brief.plan}
             new_plan, plan_problems = _read_parts(raw["new_plan"], lambda index, title: f"c{changes + 1}-{index + 1}-{_slug(title)}")
+            self._with_planned_evidence(brief, new_plan, raw["new_plan"])
             problems += plan_problems
             problems += [f"new_plan: part id {item.part_id} is already used" for item in new_plan if item.part_id in taken]
         if problems:
             raise _Rejected(problems)
+        self._note(brief, found)
         return ChatAnswer(statements=statements, point_to=point_to, new_plan=new_plan)
 
     # Replanning
@@ -733,7 +843,8 @@ class Agent:
             title = str(extra["title"]).strip()
             taken = {item.part_id for item in brief.plan}
             part_id = next(c for c in (f"{EXTRA_PREFIX}{n}-{_slug(title)}" for n in range(1, 99)) if c not in taken)
-            return PlannedPart(part_id, title, extra["kind"], f"{str(extra.get('intent', '')).strip()} (Added because: {str(raw.get('reason', '')).strip()})")
+            intent = f"{str(extra.get('intent', '')).strip()} (Added because: {str(raw.get('reason', '')).strip()})"
+            return PlannedPart(part_id, title, extra["kind"], intent, self._planned_evidence(brief, extra))
 
         return self._work(task, DECIDE_TOOL, accept, stage=f"decide after {case.id}", brief=brief, doing="Deciding what to do about your answers")
 

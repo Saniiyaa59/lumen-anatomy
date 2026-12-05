@@ -1,3 +1,4 @@
+import { learnerId } from './learner.ts'
 import type { Answer } from './session/format.ts'
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8000'
@@ -20,6 +21,42 @@ export async function getTutorSource(): Promise<'sample' | 'agent'> {
   if (!response.ok) throw new Error(`Tutor check failed: ${response.status}`)
   const reply = (await response.json()) as { source?: string }
   return reply.source === 'agent' ? 'agent' : 'sample'
+}
+
+/** A case or question the student got wrong in an earlier session, as the backend remembers it (backend/app/learners.py). */
+export interface RememberedMiss {
+  when: number
+  session_id: string
+  part_id: string
+  request: string
+  title: string
+  question: string
+  /** Each wrong pick or click, in words, in order. */
+  picked: string[]
+  /** The answer, in words. */
+  right: string
+  solved: boolean
+  kind: 'click_case' | 'multiple_choice'
+}
+
+export interface LearnerMemory {
+  sessions: number
+  misses: RememberedMiss[]
+  topics: { name: string; status: 'solid' | 'shaky'; when: number }[]
+}
+
+/** What the tutor remembers about this browser's student, or null when there is no id or the backend can't say. */
+export async function getLearnerMemory(): Promise<LearnerMemory | null> {
+  const learner = learnerId()
+  if (!learner) return null
+  try {
+    const response = await fetch(`${API_BASE}/api/learners/${encodeURIComponent(learner)}`)
+    if (!response.ok) return null
+    const reply = (await response.json()) as Partial<LearnerMemory>
+    return { sessions: reply.sessions ?? 0, misses: reply.misses ?? [], topics: reply.topics ?? [] }
+  } catch {
+    return null
+  }
 }
 
 /** A request to the backend that failed, with a message fit to show the student. */
@@ -67,7 +104,13 @@ export interface NotesUpload {
 
 /** `progressKey` is any string the browser makes up, to ask with getProgress what the tutor is doing before the session has an id. */
 export function startSession(request: string, notes: NotesUpload | null, progressKey?: string): Promise<unknown> {
-  return post('/api/sessions', { request, notes, ...(progressKey ? { progress_key: progressKey } : {}) })
+  const learner = learnerId()
+  return post('/api/sessions', {
+    request,
+    notes,
+    ...(progressKey ? { progress_key: progressKey } : {}),
+    ...(learner ? { learner_id: learner } : {}),
+  })
 }
 
 /** One piece of work the tutor has under way, for the student to read while they wait. */

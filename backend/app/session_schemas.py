@@ -20,6 +20,9 @@ Link = Annotated[str, Field(pattern=r"^https?://")]
 PartKind = Literal["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene"]
 
 
+# What a learner id may look like: the browser makes one with crypto.randomUUID.
+LEARNER_ID = r"^[A-Za-z0-9_-]{8,64}$"
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -481,6 +484,9 @@ class StartRequest(_Model):
     # Any string the browser makes up, to ask GET /api/sessions/progress/{key} what the tutor
     # is doing before the session (and its id) exists. Optional.
     progress_key: str | None = Field(default=None, max_length=100)
+    # A random id the browser made up once and keeps (frontend/src/learner.ts), so the tutor can
+    # remember this student's mistakes from one session to the next (app/learners.py). Optional.
+    learner_id: str | None = Field(default=None, pattern=LEARNER_ID)
 
 
 class ClickAnswer(_Model):
