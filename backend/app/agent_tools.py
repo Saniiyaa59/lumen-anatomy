@@ -314,6 +314,26 @@ _PLANNED_PART = {
         "title": {"type": "string", "description": "Shown to the student in the plan."},
         "kind": {"type": "string", "enum": _PART_KINDS},
         "intent": {"type": "string", "description": "A note to yourself: what this part should teach and on which structures. The student does not see it."},
+        "evidence": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "enum": ["atlas", "notes"]},
+                    "article": {"type": "string", "description": "atlas only: the article's key"},
+                    "page": {"type": "integer", "description": "notes only: the page the quote is on"},
+                    "quote": {"type": "string", "description": "Copied word for word from what you read"},
+                    "for": {"type": "string", "description": "What in the part it backs, in a few words"},
+                },
+                "required": ["type", "quote"],
+            },
+            "description": (
+                "Optional. Quotes you already read while planning that this part will need, copied word for word, "
+                "so whoever builds it can use them without looking them up again. Quotes that aren't in their source are dropped. "
+                "Don't read articles only to fill this."
+            ),
+        },
     },
     "required": ["title", "kind", "intent"],
 }

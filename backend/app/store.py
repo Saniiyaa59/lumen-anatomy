@@ -6,6 +6,8 @@ per id: when it last changed, and everything about it as JSON.
   sessions  one row per session; sessions.py decides what goes in the JSON.
   learners  what the tutor remembers about one browser's student from session
             to session; learners.py decides what goes in the JSON.
+  notes     the text of each page of a session's notes, under the session's id.
+            Saved once, apart from the session, which is saved after every request.
 
 This module only reads and writes rows. Look inside with:
 
@@ -23,7 +25,7 @@ from typing import Any
 from app.config import REPO_ROOT, settings
 
 
-TABLES = ("sessions", "learners")
+TABLES = ("sessions", "learners", "notes")
 
 
 class SessionStore:
@@ -58,6 +60,12 @@ class SessionStore:
         with self._connect() as db:
             return db.execute(f"delete from {table} where id = ?", (row_id,)).rowcount > 0
 
+    def forget_orphans(self, table: str) -> int:
+        """Delete rows whose session is gone. Returns how many were deleted."""
+        assert table in TABLES and table != "sessions"
+        with self._connect() as db:
+            return db.execute(f"delete from {table} where id not in (select id from sessions)").rowcount
+
     def forget_older_than(self, days: float, table: str = "sessions") -> int:
         """Delete rows untouched for this many days. Returns how many were deleted."""
         assert table in TABLES
@@ -71,5 +79,6 @@ def get_store() -> SessionStore:
     path = settings.sessions_db
     store = SessionStore(path if path.is_absolute() else REPO_ROOT / path)
     store.forget_older_than(settings.session_days)
+    store.forget_orphans("notes")
     store.forget_older_than(settings.learner_days, table="learners")
     return store

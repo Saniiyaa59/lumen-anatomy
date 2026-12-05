@@ -113,7 +113,8 @@ One Claude model, `claude-opus-5-5` by default, handles every task: planning, bu
 ### Formats and storage
 
 - **Session format:** sessions use one format, `lumen.session/0.1`, shared by the backend's Pydantic models ([`session_schemas.py`](backend/app/session_schemas.py)) and the browser's types and check ([`format.ts`](frontend/src/session/format.ts)). It is described in [`docs/session_format.md`](docs/session_format.md), along with every endpoint.
-- **What is stored:** each session is saved to SQLite (`data/lumen.db`), so it survives a restart. That includes the request, the parts sent, every answer, the agent's plan, its token use, and timings for each Claude call.
+- **What is stored:** each session is saved to SQLite (`data/lumen.db`), so it survives a restart. That includes the request, the parts sent, every answer, the agent's plan, its token use, and timings for each Claude call. Sessions left idle are let go of from memory and reloaded when needed.
+- **Session notebook:** every quote the checks accept is kept with the session, and later work (the next parts, chat, added parts) is shown them ready to reuse, so it skips looking up the same article again. The planner can also hand each part the quotes it read while planning.
 - **Notes:** the facts Claude reads from uploaded notes, and each page's text, are saved with the session so they can be searched. The PDF file itself is not kept.
 - **History:** the browser keeps a history of past sessions, so they can be reopened.
 - **Learner memory:** the browser sends a random learner id with each new session. The backend remembers that learner's wrong answers and each summary's solid and shaky topics ([`learners.py`](backend/app/learners.py)), and the next session's plan aims at old mistakes. `GET /api/learners/{id}` shows what is remembered, and `DELETE` forgets it.
