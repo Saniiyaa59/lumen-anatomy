@@ -407,7 +407,8 @@ class Question(_Model):
     """A question the tutor asks the student before it plans, when it can't tell what to cover."""
 
     text: Text
-    options: list[Text] = Field(default_factory=list, max_length=4)  # answers the student can pick with one click
+    # Answers the student can pick with one click. The browser adds "Other" after them, with a box to type in.
+    options: list[Text] = Field(default_factory=list, max_length=3)
 
 
 class TutorQuestion(_Model):

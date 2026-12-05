@@ -20,13 +20,16 @@ const GROUP_COLORS: Record<string, number> = {
 
 const FALLBACK_COLOR = 0x9aa0a6
 
+/** What the scene is cleared to if the page's --stage colour (index.css) can't be read. Keep the two the same. */
+export const STAGE_FALLBACK = 0xeceff5
+
 /** How much darker a surface inside another surface is drawn, e.g. a papillary muscle in its ventricle. */
 const INNER_SHADE = 0.82
 
 export const SELECTED_COLOR = 0xffc93c
 
 /** Tint for structures a session points out. */
-export const HIGHLIGHT_COLOR = 0x39e6ff
+export const HIGHLIGHT_COLOR = 0x10ccec
 /** Tint for structures a scene sets against the ones it points out. */
 export const COMPARE_COLOR = 0xc77dff
 /** Tints for the blood a scene says a structure carries: brighter than the atlas colors, so they read as marked. */
@@ -36,8 +39,8 @@ export const OXYGEN_RICH_GLOW = 0xff5a64
 // Colors painted along vessels during a session.
 /** What lies beyond a damage point, and the point itself. */
 export const LOST_COLOR = 0x5a6068
-export const DAMAGE_COLOR = 0xfff3b0
-export const PULSE_COLOR = 0x8ff5ff
+export const DAMAGE_COLOR = 0xffb21f
+export const PULSE_COLOR = 0x4fe3ff
 /** A pulse on a vessel a scene tints as carrying oxygen-rich or oxygen-poor blood. */
 export const PULSE_RICH_COLOR = 0xffc2c6
 export const PULSE_POOR_COLOR = 0xc4d2ff

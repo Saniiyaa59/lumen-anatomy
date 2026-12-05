@@ -7,8 +7,9 @@ Run through the section for each finished phase before merging.
 - [ ] `npm run dev` starts on http://localhost:5173 without errors
 - [ ] Drag rotates the camera; scroll zooms; right-drag pans
 - [ ] Resizing the window keeps the model undistorted
-- [ ] With the backend running, the badge reads "Backend: connected"
-- [ ] With the backend stopped, the badge reads "Backend: unreachable" after reload
+- [ ] With the backend running, the top bar shows a green dot and "Backend: connected"
+- [ ] With the backend stopped, it shows a red dot and "Backend: unreachable" after reload
+- [ ] In a narrow window only the dot is shown while connected; pointing at it gives the text
 - [ ] `window.lumen` is defined in the browser console
 - [ ] The medical-advice disclaimer is visible at the bottom
 
@@ -34,7 +35,7 @@ Run through the section for each finished phase before merging.
 
 ## Recenter
 
-- [ ] After rotating, zooming and panning (right-drag), "Recenter" (top right) glides the camera back to the starting front view, centered, at the starting zoom
+- [ ] After rotating, zooming and panning (right-drag), "Recenter" (top bar) glides the camera back to the starting front view, centered, at the starting zoom
 - [ ] From behind the heart, the camera swings around it rather than passing through it
 - [ ] Dragging during the glide stops it and gives control back straight away
 - [ ] Recenter doesn't change the selection or which structures are hidden
@@ -45,7 +46,8 @@ Run through the section for each finished phase before merging.
 - [ ] Structures that can't be seen (e.g. the valves inside the chambers) have no label
 - [ ] Rotating and zooming move the labels with the heart, without stutter; labels never overlap each other
 - [ ] Labels appear for structures that come into view and disappear for ones that turn away
-- [ ] The "Labels" switch (top right) hides every label and line; switching it back on shows them again
+- [ ] The "Labels" switch (top bar) hides every label and line; switching it back on shows them again
+- [ ] A label that lies over the model (zoomed in, or a narrow window) can still be read
 - [ ] Hovering a structure, or selecting it, makes its label and line bright
 - [ ] Hovering a label makes its structure bigger, as hovering the structure does
 - [ ] Clicking a label selects its structure; Shift-click adds it to the selection
@@ -53,7 +55,7 @@ Run through the section for each finished phase before merging.
 
 ## Structures panel
 
-- [ ] The Structures list (opened from the top-left button) shows the atlas groups (Heart first), each with its structures under it and a color dot matching the 3D model; a branch is indented under the vessel it comes off
+- [ ] The Structures list (opened from "Structures" in the top bar) shows the atlas groups (Heart first), each with its structures under it and a color dot matching the 3D model; a branch is indented under the vessel it comes off
 - [ ] A structure's eye button hides it in the 3D view and dims its row; clicking again shows it
 - [ ] A group's eye button hides every structure listed in the group; clicking again shows them all
 - [ ] With only some of a group hidden, the group's eye is dimmed and one click shows the whole group
@@ -66,17 +68,23 @@ Run through the section for each finished phase before merging.
 
 ## Layout
 
-- [ ] Three areas: a rail on the left (New session, History), the 3D view in the middle, and the session column on the right
-- [ ] With no session open, the right column asks "What do you need to be ready for?", with a suggestion and an input box at the bottom
-- [ ] The rail's top button collapses it to a thin strip and opens it again; the choice survives a reload
-- [ ] "Structures" (top left of the 3D view) opens a compact list over the model and closes it again; its × also closes it
-- [ ] Dragging the border between the 3D view and the session column resizes both; the model redraws as you drag and is never squashed
-- [ ] The session column stops at about 320 px narrow and at 60% of the window wide
+- [ ] Light theme throughout: a pale background, white panels, dark text; nothing is left dark
+- [ ] The 3D view fills the page left of the session panel, with a top bar over its top-left corner (Lumen, Recenter, Labels, Structures, backend status) and the session in a rounded white panel on the right
+- [ ] With no session open, the panel asks "What do you need to be ready for?", with a suggestion and an input box at the bottom
+- [ ] "Lumen" in the top bar opens a menu with "New session" and History; choosing something, Esc, or a click anywhere else closes it
+- [ ] "Structures" in the top bar opens a compact list over the model and closes it again; its × also closes it. Opening it closes the Lumen menu, and the other way round
+- [ ] During a session, dots at the bottom left show one per part with the current one ringed, and "Part 2 of 5"; a dot for a part already seen goes back to it; on the summary it reads "Summary"
+- [ ] Outside a session there are no dots
+- [ ] Dragging the border between the 3D view and the session panel resizes both; the model redraws as you drag and is never squashed
+- [ ] Pointing at the border shows a short bar that grows and turns violet
+- [ ] The session panel stops at about 340 px narrow and at 60% of the window wide
 - [ ] Double-clicking the border returns it to the default width; with the border focused, the left and right arrow keys move it
 - [ ] The width survives a reload
 - [ ] After the border is dragged during a session part, the camera re-aims so the part's artery is still in view
 
 ## History
+
+History is in the menu under "Lumen" in the top bar.
 
 - [ ] Starting a session adds it to History with its request and the time
 - [ ] "New session" returns to the start screen and resets the heart; the session stays in History
@@ -103,6 +111,8 @@ These spend API credit. Set `SESSION_SOURCE=agent` and a key in `.env`, restart 
 
 - [ ] The start screen says sessions are built by Claude and take about a minute
 - [ ] Starting a session shows "The tutor is reading and planning", then a plan of three or four parts ending in a case
+- [ ] A vague request ("help me with my exam tomorrow", no notes) gets a question with three answers as buttons and "Other" last; picking an answer plans the session
+- [ ] "Other" opens a box under the buttons with the cursor in it; typing an answer and pressing Enter or Send plans the session from it; Escape closes the box
 - [ ] "What the model can and can't show" lists things specific to the request
 - [ ] Each part opens with what it is about in view; nothing it talks about is hidden behind another structure
 - [ ] Every statement has a source; opening an atlas link shows an article that says what the statement says

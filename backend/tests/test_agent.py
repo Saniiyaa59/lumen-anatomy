@@ -658,10 +658,27 @@ def test_after_two_questions_the_agent_can_only_plan():
     assert "You have asked enough questions" in llm.asked[0][1][0]["content"]
 
 
-def test_a_question_with_too_many_options_is_sent_back():
-    agent, llm = agent_with(submit_plan=[ask(options=["a", "b", "c", "d", "e"]), ask()])
-    assert agent.plan(Brief(request="exam")).options == ["Coronary arteries", "Valves"]
-    assert "at most four" in llm.last_results("submit_plan")[0]["content"]
+def test_a_question_with_too_many_or_too_few_options_is_sent_back():
+    """The app shows the options as buttons and adds "Other" after them, so there are three, or two if only two fit."""
+    for options in (["a", "b", "c", "d"], ["a"], []):
+        agent, llm = agent_with(submit_plan=[ask(options=options), ask()])
+        assert agent.plan(Brief(request="exam")).options == ["Coronary arteries", "Valves"]
+        assert "options: give 3 answers" in llm.last_results("submit_plan")[0]["content"]
+
+
+def test_three_options_are_accepted_and_the_agents_own_other_is_dropped():
+    """The app adds "Other" itself, with a box to type in; one from the agent would be there twice."""
+    agent, _ = agent_with(submit_plan=[ask(options=["Coronary arteries", "Valves", "Chambers", "Other (please say)"])])
+    assert agent.plan(Brief(request="exam")).options == ["Coronary arteries", "Valves", "Chambers"]
+    agent, _ = agent_with(submit_plan=[ask(options=["Coronary arteries", "Something else", "Other vessels of the heart"])])
+    assert agent.plan(Brief(request="exam")).options == ["Coronary arteries", "Other vessels of the heart"]
+
+
+def test_the_question_tool_says_how_many_options_to_give():
+    from app.agent_tools import ASK_STUDENT_TOOL
+
+    options = ASK_STUDENT_TOOL["input_schema"]["properties"]["options"]
+    assert (options["minItems"], options["maxItems"]) == (2, 3)
 
 
 def test_a_session_can_open_with_a_question_and_plan_after_the_reply(scripted_sessions):

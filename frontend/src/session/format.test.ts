@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import sample from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { centerlines } from "../centerlines.ts";
 import sceneFixture from "../../../assets/fixtures/parts/scene_lad_blockage.json";
-import { atlasTitle, checkPart, checkSession, parseSession, PART_KINDS } from "./format.ts";
+import { askOptions, atlasTitle, checkPart, checkSession, parseSession, PART_KINDS } from "./format.ts";
 
 /** A copy of the sample with one change made to it. */
 function broken(change: (session: any) => void): unknown {
@@ -259,5 +259,14 @@ describe("a scene", () => {
 
   it("lets a fade name a group", () => {
     expect(sceneProblems((s) => (s.beats[2].actions[3].structures = ["cardiac_veins"]))).toEqual([]);
+  });
+});
+
+describe("askOptions", () => {
+  it("shows at most three answers and leaves Other to the app", () => {
+    expect(askOptions({ text: "What does your exam cover?", options: ["Coronary arteries", "Valves", "Chambers"] })).toEqual(["Coronary arteries", "Valves", "Chambers"]);
+    expect(askOptions({ text: "?", options: ["a", "b", "c", "d"] })).toEqual(["a", "b", "c"]);
+    expect(askOptions({ text: "?", options: ["a", "Other", "b"] })).toEqual(["a", "b"]);
+    expect(askOptions({ text: "?", options: [] })).toEqual([]);
   });
 });

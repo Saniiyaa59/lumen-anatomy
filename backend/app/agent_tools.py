@@ -332,6 +332,9 @@ SUBMIT_PLAN_TOOL: dict[str, Any] = {
     },
 }
 
+# Answers offered with a question before planning. The app adds "Other" after them, with a box to type in.
+MAX_ASK_OPTIONS = 3
+
 ASK_STUDENT_TOOL: dict[str, Any] = {
     "name": "ask_student",
     "description": (
@@ -345,8 +348,12 @@ ASK_STUDENT_TOOL: dict[str, Any] = {
             "options": {
                 "type": "array",
                 "items": {"type": "string"},
-                "maxItems": 4,
-                "description": "Two to four short answers they can pick with one click, drawn from what this model can show. They can also type their own.",
+                "minItems": 2,
+                "maxItems": MAX_ASK_OPTIONS,
+                "description": (
+                    "Three short answers they can pick with one click, drawn from what this model can show (two if only two fit). "
+                    "The app adds an \"Other\" choice after them where they type their own, so don't offer one yourself."
+                ),
             },
         },
         "required": ["question", "options"],

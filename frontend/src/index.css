@@ -1,9 +1,40 @@
 :root {
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  color: #e8ecef;
-  background: #101418;
-  /* Dark scrollbars and form controls. */
-  color-scheme: dark;
+
+  /*
+   * The light theme. Every colour in the style sheets comes from these, so a
+   * change of theme is a change here. The 3D scene clears to --stage (read in
+   * viewer/controller.ts); the colours of the model itself are in viewer/colors.ts.
+   */
+  --stage: #eceff5; /* behind the model */
+  --surface: #ffffff; /* what floats over the stage: the bar, the panels, the session */
+  --text: #1f2233;
+  --text-2: #4a5065;
+  --text-3: #6b7186;
+  --text-disabled: #a9aebd;
+  --line: #dfe3ec;
+  --line-strong: #c6ccd9;
+  --fill-1: rgba(31, 34, 51, 0.04); /* a quiet tint on a surface */
+  --fill-2: rgba(31, 34, 51, 0.08); /* the same, for hover */
+  --accent: #534ab7;
+  --accent-hover: #453c9f;
+  --accent-bg: #eeedfe;
+  --accent-line: #afa9ec;
+  --on-accent: #ffffff;
+  --good: #188a4b;
+  --good-bg: #e5f5ec;
+  --good-text: #146c3c;
+  --bad: #d14343;
+  --bad-bg: #fcecec;
+  --bad-text: #a32d2d;
+  --warn: #c98a12;
+  --damage: #c98a12; /* the damage slider; the model paints the point in a brighter yellow */
+  --shadow: 0 8px 28px rgba(31, 34, 51, 0.12), 0 1px 3px rgba(31, 34, 51, 0.08);
+
+  color: var(--text);
+  background: var(--stage);
+  /* Light scrollbars and form controls. */
+  color-scheme: light;
 }
 
 html,
@@ -26,29 +57,82 @@ body,
   min-width: 0;
 }
 
-.stage-corner {
+/*
+ * The bar floating over the top-left of the 3D view: the sessions menu, the
+ * view's controls, and whether the backend answers.
+ */
+.topbar {
   position: absolute;
   top: 12px;
   left: 12px;
+  z-index: 3;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  background: none;
+  cursor: pointer;
+}
+
+.topbar-brand:hover,
+.topbar-brand[aria-expanded='true'] {
+  background: var(--fill-2);
+}
+
+.topbar-mark {
+  color: var(--accent);
+}
+
+.topbar-chevron {
+  color: var(--text-3);
+  transition: transform 0.12s;
+}
+
+.topbar-brand[aria-expanded='true'] .topbar-chevron {
+  transform: rotate(180deg);
+}
+
+.topbar-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--line);
 }
 
 /* Structure list: a compact card over the 3D view, opened from the top-left button; see ui/StructurePanel.tsx. */
 .panel {
   position: absolute;
-  top: 52px;
+  top: 60px;
   left: 12px;
   z-index: 2;
   display: flex;
   flex-direction: column;
   width: 270px;
   max-height: min(60%, 520px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
   font-size: 13px;
-  background: rgba(21, 26, 32, 0.96);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .panel-header {
@@ -79,11 +163,11 @@ body,
 
 .panel-action {
   padding: 3px 8px;
-  color: #8fc1ff;
+  color: var(--accent);
 }
 
 .panel-action:disabled {
-  color: rgba(232, 236, 239, 0.3);
+  color: var(--text-disabled);
   cursor: default;
 }
 
@@ -97,7 +181,7 @@ body,
 .panel-action:not(:disabled):hover,
 .panel-close:hover,
 .eye:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
 }
 
 .panel-layers,
@@ -122,7 +206,7 @@ body,
 }
 
 .panel-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--fill-1);
 }
 
 .panel-layer {
@@ -149,7 +233,7 @@ body,
   margin: 0 3px;
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
-  border-left: 6px solid rgba(232, 236, 239, 0.6);
+  border-left: 6px solid var(--text-3);
   transition: transform 0.12s;
 }
 
@@ -159,7 +243,7 @@ body,
 
 .panel-count {
   font-weight: 400;
-  color: rgba(232, 236, 239, 0.45);
+  color: var(--text-3);
 }
 
 .panel-structures .panel-row {
@@ -192,16 +276,16 @@ body,
   place-items: center;
   width: 26px;
   height: 26px;
-  color: rgba(232, 236, 239, 0.85);
+  color: var(--text-2);
 }
 
 .eye[data-state='hidden'] {
-  color: rgba(232, 236, 239, 0.4);
+  color: var(--text-3);
 }
 
 /* A layer with only some of its structures hidden. */
 .eye[data-state='some'] {
-  color: rgba(232, 236, 239, 0.6);
+  color: var(--text-3);
 }
 
 .viewer {
@@ -213,55 +297,75 @@ body,
   display: block;
 }
 
+/* Whether the backend answers: a dot, and the words beside it when there is room. */
 .status {
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 13px;
-  background: rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-3);
 }
 
-.status[data-state='ok'] {
-  color: #7ee2a8;
+.status::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.status[data-state='ok']::before {
+  background: var(--good);
 }
 
 .status[data-state='down'] {
-  color: #ff8a80;
+  color: var(--bad-text);
 }
 
-.view-options {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  display: flex;
-  gap: 8px;
+.status[data-state='down']::before {
+  background: var(--bad);
 }
 
+/* In a narrow window the dot stands alone; its title still says what it means. */
+@media (max-width: 1040px) {
+  .status[data-state='ok'] .status-text {
+    display: none;
+  }
+}
+
+/* A button in the bar. */
 .toggle {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   padding: 5px 12px 5px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 0;
   border-radius: 999px;
   font: inherit;
   font-size: 13px;
-  color: rgba(232, 236, 239, 0.75);
-  background: rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+  color: var(--text-2);
+  background: none;
   cursor: pointer;
 }
 
 /* A plain button in the same pill shape, with no switch. */
 .toggle-plain {
   padding-left: 12px;
-  color: #e8ecef;
 }
 
-.toggle:hover {
-  background: rgba(255, 255, 255, 0.12);
+.toggle:hover,
+.toggle[aria-expanded='true'] {
+  color: var(--text);
+  background: var(--fill-2);
 }
 
 .toggle[aria-pressed='true'] {
-  color: #e8ecef;
+  color: var(--text);
 }
 
 /* A small switch: the knob slides right and the track lights up when on. */
@@ -270,7 +374,7 @@ body,
   width: 26px;
   height: 14px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--line-strong);
   transition: background 0.15s;
 }
 
@@ -282,12 +386,12 @@ body,
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #e8ecef;
+  background: var(--surface);
   transition: transform 0.15s;
 }
 
 .toggle[aria-pressed='true'] .toggle-track {
-  background: #4f9cf0;
+  background: var(--accent);
 }
 
 .toggle[aria-pressed='true'] .toggle-track::after {
@@ -311,12 +415,12 @@ body,
 
 .scene-labels polyline {
   fill: none;
-  stroke: #e8ecef;
+  stroke: var(--text-2);
   stroke-width: 1;
 }
 
 .scene-labels circle {
-  fill: #e8ecef;
+  fill: var(--text-2);
 }
 
 .scene-labels polyline,
@@ -328,7 +432,7 @@ body,
 
 .scene-labels polyline.is-shown,
 .scene-labels circle.is-shown {
-  opacity: 0.3;
+  opacity: 0.45;
 }
 
 .scene-label {
@@ -340,13 +444,18 @@ body,
   font: inherit;
   font-size: 12px;
   white-space: nowrap;
-  color: #e8ecef;
+  color: var(--text);
+  /* A halo in the stage colour, so a name stays readable where it lies over the model. */
+  text-shadow:
+    0 0 2px var(--stage),
+    0 0 4px var(--stage),
+    0 0 7px var(--stage);
   background: none;
   cursor: pointer;
 }
 
 .scene-label.is-shown {
-  opacity: 0.55;
+  opacity: 0.72;
   pointer-events: auto;
 }
 
@@ -361,7 +470,7 @@ body,
   max-width: 320px;
   transform: translate(-50%, -50%);
   text-align: center;
-  color: rgba(232, 236, 239, 0.8);
+  color: var(--text-2);
   pointer-events: none;
 }
 
@@ -373,14 +482,15 @@ body,
   border-radius: 6px;
   font-size: 13px;
   white-space: nowrap;
-  background: rgba(16, 20, 24, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
   pointer-events: none;
 }
 
 .selection-bar {
   position: absolute;
-  bottom: 36px;
+  bottom: 48px;
   left: 0;
   right: 0;
   display: flex;
@@ -392,7 +502,7 @@ body,
 .selection-hint {
   margin: 0;
   font-size: 13px;
-  color: rgba(232, 236, 239, 0.6);
+  color: var(--text-3);
 }
 
 .chips {
@@ -449,37 +559,106 @@ body,
   background: rgba(28, 21, 3, 0.18);
 }
 
-.disclaimer {
+/* The row along the bottom of the 3D view: where the session has got to, and the disclaimer. */
+.stage-foot {
   position: absolute;
-  bottom: 8px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 12px;
-  color: rgba(232, 236, 239, 0.6);
+  right: 12px;
+  bottom: 10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   pointer-events: none;
+}
+
+.disclaimer {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+/* One dot for each part of the plan; see ui/Progress.tsx. */
+.progress {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+}
+
+.progress ol {
+  display: flex;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-line);
+}
+
+.progress-dot[data-state='done'] {
+  background: var(--accent);
+}
+
+/* The part on screen: the same dot with a ring. */
+.progress-dot[data-state='current'] {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent-line);
+}
+
+.progress-dot[data-state='ahead'] {
+  background: var(--line-strong);
+}
+
+button.progress-dot {
+  cursor: pointer;
+}
+
+button.progress-dot:hover {
+  transform: scale(1.35);
 }
 
 /* Where the last click landed, with test controls for painting a vessel; see ui/PositionReadout.tsx. */
 .readout {
   position: absolute;
   /* Above the row of selection chips, which can reach this corner in a narrow window. */
-  bottom: 76px;
+  bottom: 88px;
   left: 12px;
   max-width: 280px;
   padding: 10px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   font-size: 12px;
-  color: rgba(232, 236, 239, 0.75);
-  background: rgba(16, 20, 24, 0.92);
+  color: var(--text-2);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .readout h2 {
   margin: 0 0 4px;
   font-size: 13px;
   font-weight: 600;
-  color: #e8ecef;
+  color: var(--text);
 }
 
 .readout p {
@@ -488,12 +667,12 @@ body,
 
 .readout .readout-main {
   font-size: 14px;
-  color: #e8ecef;
+  color: var(--text);
 }
 
 .readout .readout-point {
   margin-top: 6px;
-  color: rgba(232, 236, 239, 0.45);
+  color: var(--text-3);
 }
 
 /* Captions a scene pins to the model; positioned from viewer/notes.ts. The stem points down at the spot. */
@@ -509,12 +688,13 @@ body,
   top: 0;
   left: 0;
   padding: 3px 9px;
-  border: 1px solid rgba(255, 214, 120, 0.7);
+  border: 1px solid var(--warn);
   border-radius: 6px;
   font-size: 12px;
   white-space: nowrap;
-  color: #f3f5f7;
-  background: rgba(16, 20, 24, 0.85);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .scene-note::after {
@@ -524,5 +704,5 @@ body,
   bottom: -10px;
   width: 1px;
   height: 10px;
-  background: rgba(255, 214, 120, 0.7);
+  background: var(--warn);
 }
