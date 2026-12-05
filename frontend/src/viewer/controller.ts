@@ -14,9 +14,12 @@ import {
 import type { ClickPlace, SelectionStore } from "../selection/store.ts";
 import type { Side } from "../session/format.ts";
 import type { VisibilityStore } from "../visibility/store.ts";
-import { baseColor, COMPARE_COLOR, HIGHLIGHT_COLOR, SELECTED_COLOR } from "./colors.ts";
+import { baseColor, HIGHLIGHT_COLOR, SELECTED_COLOR } from "./colors.ts";
 import { LabelLayer } from "./labels.ts";
+import { NoteLayer, type PlacedNote } from "./notes.ts";
 
+/** Below this opacity a see-through structure gets no name label. */
+const FAINT_OPACITY = 0.5;
 /** The model is scaled so its longest side is this many world units. */
 const MODEL_SIZE = 2;
 /** A press that moves less than this many pixels is a click, not a camera drag. */
@@ -128,8 +131,6 @@ const SELECTED_TINT = new THREE.Color(SELECTED_COLOR);
 const SELECTED_EMISSIVE = new THREE.Color(SELECTED_COLOR).multiplyScalar(0.3);
 const HIGHLIGHT_TINT = new THREE.Color(HIGHLIGHT_COLOR);
 const HIGHLIGHT_EMISSIVE = new THREE.Color(HIGHLIGHT_COLOR).multiplyScalar(0.25);
-const COMPARE_TINT = new THREE.Color(COMPARE_COLOR);
-const COMPARE_EMISSIVE = new THREE.Color(COMPARE_COLOR).multiplyScalar(0.25);
 
 /** For each vertex of a vessel's mesh: which piece of the centre line it surrounds, and how far along. */
 interface VertexPlaces {
@@ -213,6 +214,7 @@ export class SceneController {
   private readonly visibility: VisibilityStore;
   private readonly unsubscribeVisibility: () => void;
   private readonly labels: LabelLayer;
+  private readonly notes: NoteLayer;
 
   private readonly visuals = new Map<string, StructureVisual>();
   private readonly raycaster = new THREE.Raycaster();
@@ -223,8 +225,8 @@ export class SceneController {
   private readonly paints = new Map<string, Paint>();
   /** Structures a session is pointing out; drawn tinted, like a softer selection. */
   private highlighted: ReadonlySet<string> = new Set();
-  /** Structures a scene sets against the highlighted ones; drawn in a second tint. */
-  private compared: ReadonlySet<string> = new Set();
+  /** Structures a scene tints in a color of its own, such as blood red or blue, by structure. */
+  private tints: ReadonlyMap<string, { color: THREE.Color; emissive: THREE.Color }> = new Map();
   /** Structures whose label a scene shows at full strength. */
   private labelled: ReadonlySet<string> = new Set();
   /** Structures drawn see-through, by opacity (0 to 1). Every other structure is opaque. */
@@ -273,6 +275,7 @@ export class SceneController {
     canvas.addEventListener("pointerup", this.onPointerUp);
     canvas.addEventListener("pointerleave", this.onPointerLeave);
 
+    this.notes = new NoteLayer(container, this.camera);
     this.labels = new LabelLayer({
       container,
       camera: this.camera,
@@ -371,10 +374,36 @@ export class SceneController {
     this.refreshVisuals();
   }
 
-  /** Tint these structures in the compare color, against the highlighted ones. Replaces the previous set. */
-  setCompared(structureIds: Iterable<string>): void {
-    this.compared = new Set(structureIds);
+  /** Tint structures each in its own color, beside the highlighted ones. Replaces the previous set. */
+  setTints(colors: ReadonlyMap<string, THREE.ColorRepresentation>): void {
+    this.tints = new Map(
+      [...colors].map(([id, color]) => [id, { color: new THREE.Color(color), emissive: new THREE.Color(color).multiplyScalar(0.25) }]),
+    );
     this.refreshVisuals();
+  }
+
+  /**
+   * Show short captions on the model: each at a place on a vessel's centre line,
+   * or at the middle of a structure. Replaces the previous set; an empty list clears them.
+   */
+  setNotes(notes: readonly { text: string; at?: { piece: string; at: number } | null; structure?: string | null }[]): void {
+    const placed: PlacedNote[] = [];
+    for (const note of notes) {
+      let point: THREE.Vector3 | null = null;
+      if (note.at) {
+        const local = centerlines.pointAt(note.at.piece, note.at.at);
+        if (local && this.model) point = this.model.localToWorld(new THREE.Vector3(...local));
+      } else if (note.structure) {
+        const meshes = this.visuals.get(note.structure)?.meshes ?? [];
+        if (meshes.length > 0) {
+          const bounds = new THREE.Box3();
+          meshes.forEach((mesh) => bounds.expandByObject(mesh));
+          point = bounds.getCenter(new THREE.Vector3());
+        }
+      }
+      if (point) placed.push({ text: note.text, point });
+    }
+    this.notes.set(placed);
   }
 
   /** Draw these structures' labels at full strength. Replaces the previous set. */
@@ -398,6 +427,8 @@ export class SceneController {
       }
       material.opacity = opacity;
     }
+    // A faint structure is background: naming it would crowd out the names that matter.
+    this.labels.setMuted(new Set([...this.seeThrough].filter(([, opacity]) => opacity < FAINT_OPACITY).map(([id]) => id)));
   }
 
   /**
@@ -513,6 +544,7 @@ export class SceneController {
     this.controls.removeEventListener("change", this.labels.invalidate);
     this.controls.removeEventListener("start", this.endCameraMove);
     this.labels.dispose();
+    this.notes.dispose();
     const canvas = this.renderer.domElement;
     canvas.removeEventListener("pointerdown", this.onPointerDown);
     canvas.removeEventListener("pointermove", this.onPointerMove);
@@ -752,9 +784,10 @@ export class SceneController {
       } else if (this.highlighted.has(structureId)) {
         material.color.copy(visual.baseColor).lerp(HIGHLIGHT_TINT, 0.7);
         material.emissive.copy(HIGHLIGHT_EMISSIVE);
-      } else if (this.compared.has(structureId)) {
-        material.color.copy(visual.baseColor).lerp(COMPARE_TINT, 0.7);
-        material.emissive.copy(COMPARE_EMISSIVE);
+      } else if (this.tints.has(structureId)) {
+        const tint = this.tints.get(structureId)!;
+        material.color.copy(visual.baseColor).lerp(tint.color, 0.7);
+        material.emissive.copy(tint.emissive);
       } else {
         material.color.copy(visual.baseColor);
         material.emissive.setScalar(0);
@@ -915,6 +948,7 @@ export class SceneController {
     this.renderer.render(this.scene, this.camera);
     // After rendering, so the labels use this frame's camera position.
     this.labels.update(deltaSeconds);
+    this.notes.update();
   };
 
   private readonly resize = () => {

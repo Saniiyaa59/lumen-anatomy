@@ -50,7 +50,7 @@ def test_the_sample_scene_fits_the_format_and_refers_only_to_real_things():
         (lambda s: s["beats"][1].update(actions=[]), "move the camera, do something or say something"),
         (lambda s: s["beats"][2]["actions"].append({"do": "block", "at": {"piece": "anterior_interventricular_artery.0", "at": 0.05}}), "one blockage, not 2"),
         (lambda s: s["beats"][2]["actions"][3].update(opacity=1.5), "less than or equal to 1"),
-        (lambda s: s["beats"][0]["actions"][0].update(role="loud"), "'focus' or 'compare'"),
+        (lambda s: s["beats"][0]["actions"][0].update(role="loud"), "'oxygen_poor' or 'oxygen_rich'"),
         (lambda s: s["beats"][0]["actions"].append({"do": "spin", "structures": ["left_ventricle"]}), "does not match any of the expected tags"),
     ],
 )
@@ -140,3 +140,65 @@ def test_fading_to_zero_hides_for_the_beats_after():
 
     found = problems(fade_out)
     assert "part.beats[2].actions[1].structures: anterior_interventricular_artery is hidden at this point, so its tint can't be seen. Fade it back in first." in found
+
+
+# Ghosting and notes
+
+
+def test_ghosting_makes_everything_the_beat_does_not_act_on_see_through_until_unghost():
+    def ghosted(s):
+        s["beats"][0]["actions"].append({"do": "ghost", "opacity": 0.15})
+        s["beats"][2]["actions"].append({"do": "unghost"})
+
+    states, found = walk(PART_ADAPTER.validate_python(scene(ghosted)), region)
+    assert found == []
+    first, second, third = states
+    # Beat 1 acts on the tinted, labelled left coronary artery: it stays solid, the rest goes see-through.
+    assert "left_coronary_artery" not in first.see_through
+    assert first.see_through["left_ventricle"] == 0.15
+    assert "pulmonary_trunk" not in first.see_through  # hidden stays hidden, not see-through
+    # Beat 2's pulse spreads into both branches, so they stay solid where it runs.
+    assert {"anterior_interventricular_artery", "circumflex_artery_of_heart"} <= second.solid
+    assert "anterior_interventricular_artery" not in second.see_through
+    # Beat 3 turned ghosting off: only its own fade is see-through.
+    assert third.ghost is None and third.see_through == {"right_ventricle": 0.4}
+
+
+def test_a_structure_given_its_own_fade_keeps_it_while_ghosting():
+    def both(s):
+        s["beats"][2]["actions"].append({"do": "ghost", "opacity": 0.1})
+
+    third = walk(PART_ADAPTER.validate_python(scene(both)), region)[0][2]
+    assert third.see_through["right_ventricle"] == 0.4
+    assert third.see_through["left_atrium"] == 0.1
+
+
+def test_a_note_is_pinned_once_kept_short_and_lasts_one_beat():
+    def noted(s):
+        s["beats"][1]["actions"].append({"do": "note", "text": "from the aorta", "at": {"piece": "left_coronary_artery.0", "at": 0.001}})
+        s["beats"][1]["actions"].append({"do": "note", "text": "left ventricle", "structure": "left_ventricle"})
+
+    states, found = walk(PART_ADAPTER.validate_python(scene(noted)), region)
+    assert found == [] and [note.text for note in states[1].notes] == ["from the aorta", "left ventricle"]
+    assert states[2].notes == []
+    assert "left_ventricle" in states[1].solid
+    with pytest.raises(ValidationError, match="exactly one of them"):
+        PART_ADAPTER.validate_python(scene(lambda s: s["beats"][0]["actions"].append({"do": "note", "text": "here"})))
+    with pytest.raises(ValidationError, match="at most 32 characters"):
+        PART_ADAPTER.validate_python(scene(lambda s: s["beats"][0]["actions"].append({"do": "note", "text": "x" * 33, "structure": "left_ventricle"})))
+
+
+def test_a_note_must_be_on_something_real_and_visible():
+    def bad(s):
+        s["beats"][0]["actions"].append({"do": "note", "text": "here", "structure": "spleen"})
+        s["beats"][1]["actions"].append({"do": "note", "text": "there", "at": {"piece": "left_coronary_artery.0", "at": 0.5}})
+
+    found = problems(bad)
+    assert 'part.beats[0].actions[2].structure: "spleen" is not a structure in this region' in found
+    assert any(p.startswith("part.beats[1].actions[1].at.at: 0.5 is outside the piece") for p in found)
+    hidden = problems(lambda s: s["beats"][0]["actions"].append({"do": "note", "text": "behind", "structure": "pulmonary_trunk"}))
+    assert hidden == ["part.beats[0].actions[2]: the note is on pulmonary_trunk, which is hidden at this point. Fade it back in first."]
+
+
+def test_the_blood_colours_are_tint_roles():
+    assert problems(lambda s: s["beats"][0]["actions"][0].update(role="oxygen_rich")) == []

@@ -229,7 +229,12 @@ MAX_BEAT_STATEMENTS = 3
 MIN_BEAT_SECONDS = 1.0
 MAX_BEAT_SECONDS = 20.0
 MAX_SCENE_SECONDS = 90.0
-TintRole = Literal["focus", "compare"]  # focus: what the beat is about; compare: something set against it
+# focus: what the beat is about; compare: something set against it;
+# oxygen_poor and oxygen_rich: the blood a vessel or chamber carries, blue and red as in the atlas.
+TintRole = Literal["focus", "compare", "oxygen_poor", "oxygen_rich"]
+MIN_GHOST = 0.05
+MAX_GHOST = 0.6
+MAX_NOTE_CHARS = 32  # a note names a place or a direction ("from upper body"); facts go in sourced statements
 
 
 class Tint(_Model):
@@ -261,14 +266,50 @@ class Unlabel(_Model):
     structures: list[Text] = Field(min_length=1)
 
 
+class Ghost(_Model):
+    """Make everything the beats are not acting on see-through, at this opacity, until `unghost`.
+
+    Kept solid in each beat: what is tinted, labelled or noted, and the vessels it pulses
+    or blocks. A structure given its own opacity with `fade` keeps that opacity.
+    """
+
+    do: Literal["ghost"]
+    opacity: float = Field(ge=MIN_GHOST, le=MAX_GHOST)
+
+
+class Unghost(_Model):
+    do: Literal["unghost"]
+
+
+class Note(_Model):
+    """A short caption on the model during this beat, at a place on a vessel or on a structure."""
+
+    do: Literal["note"]
+    text: Annotated[str, Field(min_length=1, max_length=MAX_NOTE_CHARS)]
+    at: Place | None = None
+    structure: Text | None = None
+
+    @model_validator(mode="after")
+    def pinned_once(self) -> "Note":
+        if (self.at is None) == (self.structure is None):
+            raise ValueError("a note is pinned to `at` (a place on a vessel) or to `structure`, exactly one of them")
+        return self
+
+
 class PulseAction(_Model):
-    """A pulse along a vessel during this beat: from `from` to `to`, or into every branch beyond `from` when `to` is null."""
+    """A pulse along a vessel during this beat: from `from` to `to`, or into every branch beyond `from` when `to` is null.
+
+    With `reverse` it runs the other way, back toward `from`: gathering in from every
+    branch when `to` is null. Centre lines run from a vessel's trunk to its branches,
+    so in a vein, where blood flows toward the trunk, the flow is a reversed pulse.
+    """
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     do: Literal["pulse"]
     start: Place = Field(alias="from")
     to: Place | None
+    reverse: bool = False
 
 
 class Block(_Model):
@@ -278,7 +319,7 @@ class Block(_Model):
     at: Place
 
 
-Action = Annotated[Tint | Untint | Fade | Label | Unlabel | PulseAction | Block, Field(discriminator="do")]
+Action = Annotated[Tint | Untint | Fade | Label | Unlabel | Ghost | Unghost | Note | PulseAction | Block, Field(discriminator="do")]
 
 
 class Beat(_Model):

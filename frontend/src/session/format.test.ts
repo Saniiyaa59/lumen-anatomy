@@ -228,13 +228,33 @@ describe("a scene", () => {
       }),
     ).toEqual([
       'part.beats[0].actions[0].structures[0]: "cardiac_veins" is not a structure in this region',
-      "part.beats[0].actions[0].role: must be one of focus, compare",
+      "part.beats[0].actions[0].role: must be one of focus, compare, oxygen_poor, oxygen_rich",
       'part.beats[1].actions[0].from.piece: "left_coronary_artery.9" is not a centre-line piece in this region',
       "part.beats[2].actions: may have at most 6 actions",
       "part.beats[2].actions[3].opacity: must be 0 to 1",
-      "part.beats[2].actions[6].do: must be one of tint, untint, fade, label, unlabel, pulse, block",
+      "part.beats[2].actions[6].do: must be one of tint, untint, fade, label, unlabel, ghost, unghost, note, pulse, block",
       "part.beats[2].actions: a beat may have one blockage, not 2",
     ]);
+  });
+
+  it("checks ghosting, notes and a reversed pulse", () => {
+    expect(
+      sceneProblems((s) => {
+        s.beats[0].actions.push({ do: "ghost", opacity: 0.9 });
+        s.beats[1].actions.push({ do: "note", text: "x".repeat(33), structure: "left_ventricle" });
+        s.beats[1].actions.push({ do: "note", text: "here" });
+        s.beats[1].actions[0].reverse = "yes";
+      }),
+    ).toEqual([
+      "part.beats[0].actions[2].opacity: must be 0.05 to 0.6",
+      "part.beats[1].actions[0].reverse: must be true or false",
+      "part.beats[1].actions[1].text: must be at most 32 characters",
+      "part.beats[1].actions[2]: must be pinned to `at` (a place on a vessel) or to `structure`, exactly one of them",
+    ]);
+    expect(sceneProblems((s) => s.beats[0].actions.push({ do: "note", text: "here", structure: "spleen" }))).toEqual([
+      'part.beats[0].actions[2].structure: "spleen" is not a structure in this region',
+    ]);
+    expect(sceneProblems((s) => s.beats[0].actions.push({ do: "ghost", opacity: 0.2 }, { do: "unghost" }))).toEqual([]);
   });
 
   it("lets a fade name a group", () => {

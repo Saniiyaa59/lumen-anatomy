@@ -22,6 +22,8 @@ from app.session_schemas import (
     Part,
     Block,
     Fade,
+    Ghost,
+    Note,
     Place,
     Pulse,
     PulseAction,
@@ -111,6 +113,13 @@ class _Check:
                     self.place(action.at, f"{action_path}.at")
                 elif isinstance(action, Fade):
                     self.structures_or_groups(action.structures, f"{action_path}.structures")
+                elif isinstance(action, Note):
+                    if action.at is not None:
+                        self.place(action.at, f"{action_path}.at")
+                    elif action.structure not in self.region.structures:
+                        self.fail(f"{action_path}.structure", f'"{action.structure}" is not a structure in this region')
+                elif isinstance(action, Ghost) or action.do == "unghost":
+                    pass
                 else:
                     self.structures(action.structures, f"{action_path}.structures")
             for number, statement in enumerate(beat.statements):

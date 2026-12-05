@@ -85,14 +85,20 @@ For a `scene`:
 
   | `do` | Fields | Lasts |
   | --- | --- | --- |
-  | `tint` | `structures`; `role`: `focus` (what the beat is about) or `compare` (something set against it) | until `untint` |
+  | `tint` | `structures`; `role`: `focus` (what the beat is about), `compare` (something set against it), `oxygen_poor` (blue) or `oxygen_rich` (red), for the blood it carries | until `untint` |
   | `untint` | `structures` | |
   | `fade` | `structures` (group ids allowed); `opacity`: 0 hides, 1 shows fully again, between is see-through | until another `fade` |
   | `label` | `structures` | until `unlabel` |
   | `unlabel` | `structures` | |
-  | `pulse` | `from`: Place; `to`: Place or `null` | this beat only |
+  | `ghost` | `opacity`: 0.05 to 0.6 | until `unghost` |
+  | `unghost` | | |
+  | `note` | `text`: at most 32 characters; `at`: Place, or `structure`: an id (exactly one, the other `null`) | this beat only |
+  | `pulse` | `from`: Place; `to`: Place or `null`; `reverse`: true to run back toward `from` (default false) | this beat only |
   | `block` | `at`: Place. At most one in a beat | this beat only |
 
+- While `ghost` is on, every structure the beat is not acting on is drawn see-through at its opacity, and gets no name label. Kept solid: what is tinted, labelled or noted, and the vessels the beat's pulses run through or its blockage greys out. A structure given its own opacity with `fade` keeps it.
+- A note names a place or a direction ("from upper body"); the facts go in sourced statements.
+- Centre lines run from a vessel's trunk to its branches, so in a vein, where blood flows toward the trunk, a pulse that follows the blood is `reverse`. A pulse on a vessel tinted `oxygen_rich` or `oxygen_poor` takes a lighter shade of that color.
 - In a beat, fades happen first, so a beat can bring something back and tint it. Nothing may be tinted, labelled, pulsed or blocked while it is hidden, and a camera move must frame something that is not hidden. The backend checks this by playing the scene through (`backend/app/scene.py`).
 
 "Beyond" always means away from the trunk: the rest of the piece, and every branch that leaves after that point. In an artery this is what a blockage cuts off.

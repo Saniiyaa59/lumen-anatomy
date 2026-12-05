@@ -3,6 +3,8 @@ import sceneFixture from "../../../assets/fixtures/parts/scene_lad_blockage.json
 import sample from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { parseSession, type Scene } from "./format.ts";
 import { currentBeat, PlayerStore } from "./player.ts";
+import { pulseRoute, pulseStretches } from "./pulse.ts";
+import { centerlines } from "../centerlines.ts";
 import { walkScene } from "./scene.ts";
 
 const fixture = () => structuredClone(sceneFixture) as Scene;
@@ -33,6 +35,44 @@ describe("walking a scene", () => {
     expect(first.hidden.has("left_coronary_artery")).toBe(false);
     expect(first.hidden.has("anterior_interventricular_artery")).toBe(true);
     expect(second.hidden.has("great_cardiac_vein")).toBe(true);
+  });
+});
+
+describe("ghosting, notes and reversed pulses", () => {
+  it("ghosts everything the beat does not act on, keeps hidden things hidden and a structure's own fade, until unghost", () => {
+    const scene = fixture();
+    scene.beats[0].actions.push({ do: "ghost", opacity: 0.15 });
+    scene.beats[2].actions.push({ do: "unghost" });
+    const [first, second, third] = walkScene(scene);
+    expect(first.seeThrough.has("left_coronary_artery")).toBe(false);
+    expect(first.seeThrough.get("left_ventricle")).toBe(0.15);
+    expect(first.seeThrough.has("pulmonary_trunk")).toBe(false);
+    // The pulse spreads into both branches, so they stay solid while it runs.
+    expect(second.seeThrough.has("anterior_interventricular_artery")).toBe(false);
+    expect(second.seeThrough.has("circumflex_artery_of_heart")).toBe(false);
+    expect(third.ghost).toBeNull();
+    expect(Object.fromEntries(third.seeThrough)).toEqual({ right_ventricle: 0.4 });
+  });
+
+  it("shows a note for its own beat only, and keeps what it is on solid", () => {
+    const scene = fixture();
+    scene.beats[0].actions.push({ do: "ghost", opacity: 0.15 }, { do: "note", text: "left ventricle", structure: "left_ventricle" });
+    const [first, second] = walkScene(scene);
+    expect(first.notes).toEqual([{ text: "left ventricle", at: null, structure: "left_ventricle" }]);
+    expect(first.seeThrough.has("left_ventricle")).toBe(false);
+    expect(second.notes).toEqual([]);
+    expect(second.seeThrough.get("left_ventricle")).toBe(0.15);
+  });
+
+  it("runs a reversed pulse from the far ends back to the start", () => {
+    const route = pulseRoute(centerlines, { piece: "coronary_sinus.0", at: 0 }, null);
+    const tail = 0.01;
+    const early = pulseStretches(route, tail, tail, true);
+    const late = pulseStretches(route, route.length, tail, true);
+    // Early on, only stretches far from the start are lit; at the end, the start itself.
+    const reach = (lit: typeof early) => Math.min(...lit.map((stretch) => route.segments.find((s) => s.pieceId === stretch.pieceId)!.startsAt + stretch.from - route.segments.find((s) => s.pieceId === stretch.pieceId)!.from));
+    expect(reach(early)).toBeGreaterThan(route.length - 2 * tail);
+    expect(late.some((stretch) => stretch.pieceId === "coronary_sinus.0" && stretch.from === 0)).toBe(true);
   });
 });
 

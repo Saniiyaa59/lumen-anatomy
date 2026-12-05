@@ -1,9 +1,9 @@
 import { centerlines, type Stretch } from "../centerlines.ts";
-import { CORRECT_COLOR, DAMAGE_COLOR, LOST_COLOR, PULSE_COLOR, WRONG_COLOR } from "../viewer/colors.ts";
+import { COMPARE_COLOR, CORRECT_COLOR, DAMAGE_COLOR, LOST_COLOR, OXYGEN_POOR_GLOW, OXYGEN_RICH_GLOW, PULSE_COLOR, PULSE_POOR_COLOR, PULSE_RICH_COLOR, WRONG_COLOR } from "../viewer/colors.ts";
 import type { SceneController } from "../viewer/controller.ts";
 import type { VisibilityStore } from "../visibility/store.ts";
 import { getStructure, structuresUnder } from "../registry.ts";
-import type { Place, Region, View } from "./format.ts";
+import type { Place, Region, TintRole, View } from "./format.ts";
 import { currentBeat, currentPart, type PlayerStore } from "./player.ts";
 import { pulseRoute, pulseStretches, type PulseRoute } from "./pulse.ts";
 import { walkScene, type BeatState } from "./scene.ts";
@@ -32,12 +32,23 @@ interface RunningPulse {
   head: number;
   tail: number;
   pause: number;
+  reverse: boolean;
+  color: number;
+  /** Each pulse paints its own layer, since a layer has one color. */
+  layer: string;
 }
 
-function startPulse(from: Place, to: Place | null): RunningPulse {
+function startPulse(from: Place, to: Place | null, { reverse = false, color = PULSE_COLOR, index = 0 } = {}): RunningPulse {
   const route = pulseRoute(centerlines, from, to);
-  return { route, head: 0, tail: Math.max(PULSE_TAIL_MIN, route.length * PULSE_TAIL_SHARE), pause: 0 };
+  const layer = index === 0 ? LAYERS.pulse : `${LAYERS.pulse}:${index}`;
+  return { route, head: 0, tail: Math.max(PULSE_TAIL_MIN, route.length * PULSE_TAIL_SHARE), pause: 0, reverse, color, layer };
 }
+
+/** A pulse's color: the blood's, when the scene tints the vessel it starts on as carrying it. */
+const PULSE_BY_ROLE: Partial<Record<TintRole, number>> = { oxygen_rich: PULSE_RICH_COLOR, oxygen_poor: PULSE_POOR_COLOR };
+
+/** The color of each tint role other than `focus`, which is the highlight. */
+const ROLE_COLORS: Record<Exclude<TintRole, "focus">, number> = { compare: COMPARE_COLOR, oxygen_poor: OXYGEN_POOR_GLOW, oxygen_rich: OXYGEN_RICH_GLOW };
 
 const sameView = (a: View | null, b: View) => a !== null && a.side === b.side && a.look_at.join() === b.look_at.join();
 
@@ -154,29 +165,40 @@ export class Stage {
     const blocked = shows.block ? centerlines.structureOf(shows.block.piece) : null;
     const tinted = [...shows.tinted].filter(([id]) => id !== blocked);
     this.controller.setHighlighted(tinted.filter(([, role]) => role === "focus").map(([id]) => id));
-    this.controller.setCompared(tinted.filter(([, role]) => role === "compare").map(([id]) => id));
+    this.controller.setTints(new Map(tinted.flatMap(([id, role]) => (role === "focus" ? [] : [[id, ROLE_COLORS[role]] as const]))));
     this.controller.setLabelled(shows.labelled);
+    this.controller.setNotes(shows.notes);
     if (!sameView(this.stagedView, shows.view)) {
       this.stagedView = shows.view;
       this.controller.frame(shows.view.look_at, shows.view.side);
     }
-    this.pulses = shows.pulses.map((pulse) => startPulse(pulse.from, pulse.to));
-    this.controller.clearPaint(LAYERS.pulse);
+    this.clearPulses();
+    this.pulses = shows.pulses.map((pulse, index) => {
+      const role = shows.tinted.get(centerlines.structureOf(pulse.from.piece) ?? "");
+      return startPulse(pulse.from, pulse.to, { reverse: pulse.reverse, color: (role && PULSE_BY_ROLE[role]) ?? PULSE_COLOR, index });
+    });
     const block = shows.block;
     this.controller.paint(block ? centerlines.beyond(block.piece, block.at) : [], LOST_COLOR, LAYERS.lost);
     this.controller.paint(block ? [centerlines.stretch(block.piece, block.at - DAMAGE_HALF, block.at + DAMAGE_HALF)] : [], DAMAGE_COLOR, LAYERS.damage);
   }
 
+  /** Stop the running pulses and wipe their paint. */
+  private clearPulses(): void {
+    this.pulses.forEach((pulse) => this.controller.clearPaint(pulse.layer));
+    this.pulses = [];
+  }
+
   /** Remove the paint, tint and animation of the part that was showing. */
   private clearMarks(): void {
-    this.pulses = [];
+    this.clearPulses();
     this.sceneStates = [];
     this.stagedBeat = null;
     this.stagedView = null;
     Object.values(LAYERS).forEach((layer) => this.controller.clearPaint(layer));
     this.controller.setHighlighted([]);
-    this.controller.setCompared([]);
+    this.controller.setTints(new Map());
     this.controller.setLabelled([]);
+    this.controller.setNotes([]);
     this.controller.setSeeThrough(new Map());
   }
 
@@ -191,21 +213,18 @@ export class Stage {
     return false;
   };
 
-  /** Move each pulse along its route, and paint them all as one layer. */
+  /** Move each pulse along its route and paint it, in its own color. */
   private readonly onFrame = (deltaSeconds: number) => {
-    const running = this.pulses.filter((pulse) => pulse.route.length > 0);
-    if (running.length === 0) return;
-    const lit: Stretch[] = [];
-    for (const pulse of running) {
+    for (const pulse of this.pulses) {
+      if (pulse.route.length === 0) continue;
       if (pulse.pause > 0) {
         pulse.pause -= deltaSeconds;
         if (pulse.pause <= 0) pulse.head = 0;
         continue;
       }
       pulse.head += (pulse.route.length / PULSE_SECONDS) * deltaSeconds;
-      lit.push(...pulseStretches(pulse.route, pulse.head, pulse.tail));
+      this.controller.paint(pulseStretches(pulse.route, pulse.head, pulse.tail, pulse.reverse), pulse.color, pulse.layer);
       if (pulse.head > pulse.route.length + pulse.tail) pulse.pause = PULSE_PAUSE_SECONDS;
     }
-    this.controller.paint(lit, PULSE_COLOR, LAYERS.pulse);
   };
 }

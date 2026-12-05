@@ -29,12 +29,18 @@ export const SELECTED_COLOR = 0xffc93c
 export const HIGHLIGHT_COLOR = 0x39e6ff
 /** Tint for structures a scene sets against the ones it points out. */
 export const COMPARE_COLOR = 0xc77dff
+/** Tints for the blood a scene says a structure carries: brighter than the atlas colors, so they read as marked. */
+export const OXYGEN_POOR_GLOW = 0x6f8cff
+export const OXYGEN_RICH_GLOW = 0xff5a64
 
 // Colors painted along vessels during a session.
 /** What lies beyond a damage point, and the point itself. */
 export const LOST_COLOR = 0x5a6068
 export const DAMAGE_COLOR = 0xfff3b0
 export const PULSE_COLOR = 0x8ff5ff
+/** A pulse on a vessel a scene tints as carrying oxygen-rich or oxygen-poor blood. */
+export const PULSE_RICH_COLOR = 0xffc2c6
+export const PULSE_POOR_COLOR = 0xc4d2ff
 /** The right place once a case is answered, and a wrong click. */
 export const CORRECT_COLOR = 0x4ade80
 export const WRONG_COLOR = 0xff5a5a

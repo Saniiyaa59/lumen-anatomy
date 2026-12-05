@@ -142,8 +142,11 @@ export interface MultipleChoice extends PartBase {
   options: Option[];
 }
 
-/** How a tint marks a structure: what the beat is about, or something set against it. */
-export const TINT_ROLES = ["focus", "compare"] as const;
+/**
+ * How a tint marks a structure: what the beat is about, something set against it, or
+ * the blood it carries (oxygen-poor blue, oxygen-rich red, as in the atlas).
+ */
+export const TINT_ROLES = ["focus", "compare", "oxygen_poor", "oxygen_rich"] as const;
 export type TintRole = (typeof TINT_ROLES)[number];
 
 /**
@@ -157,12 +160,20 @@ export type SceneAction =
   | { do: "fade"; structures: string[]; opacity: number }
   | { do: "label"; structures: string[] }
   | { do: "unlabel"; structures: string[] }
-  /** With no end, the pulse spreads into every branch beyond the start. */
-  | { do: "pulse"; from: Place; to: Place | null }
+  /** Until `unghost`, everything the beats are not acting on is drawn see-through at this opacity. */
+  | { do: "ghost"; opacity: number }
+  | { do: "unghost" }
+  /** A short caption for this beat, pinned to a place on a vessel or to a structure (exactly one). */
+  | { do: "note"; text: string; at?: Place | null; structure?: string | null }
+  /**
+   * With no end, the pulse spreads into every branch beyond the start. With `reverse`
+   * it runs back toward the start instead: blood in a vein flows toward its trunk.
+   */
+  | { do: "pulse"; from: Place; to: Place | null; reverse?: boolean }
   /** Everything beyond the blockage greys out. */
   | { do: "block"; at: Place };
 
-export const SCENE_ACTIONS = ["tint", "untint", "fade", "label", "unlabel", "pulse", "block"] as const satisfies readonly SceneAction["do"][];
+export const SCENE_ACTIONS = ["tint", "untint", "fade", "label", "unlabel", "ghost", "unghost", "note", "pulse", "block"] as const satisfies readonly SceneAction["do"][];
 
 /** One step of a scene: the camera moves (or stays), the actions run, and the statements show. */
 export interface Beat {
@@ -181,6 +192,9 @@ export const MAX_BEAT_STATEMENTS = 3;
 export const MIN_BEAT_SECONDS = 1;
 export const MAX_BEAT_SECONDS = 20;
 export const MAX_SCENE_SECONDS = 90;
+export const MIN_GHOST = 0.05;
+export const MAX_GHOST = 0.6;
+export const MAX_NOTE_CHARS = 32;
 
 /** A short animation in beats. `view` and `hide` are how it opens; `statements` are read before the first beat. */
 export interface Scene extends PartBase {
@@ -586,8 +600,26 @@ class Check {
         if (opacity !== null && (opacity < 0 || opacity > 1)) this.fail(`${path}.opacity`, "must be 0 to 1");
         break;
       }
+      case "ghost": {
+        const opacity = this.number(fields, "opacity", path);
+        if (opacity !== null && (opacity < MIN_GHOST || opacity > MAX_GHOST)) this.fail(`${path}.opacity`, `must be ${MIN_GHOST} to ${MAX_GHOST}`);
+        break;
+      }
+      case "unghost":
+        break;
+      case "note": {
+        const text = this.text(fields, "text", path);
+        if (text !== null && text.length > MAX_NOTE_CHARS) this.fail(`${path}.text`, `must be at most ${MAX_NOTE_CHARS} characters`);
+        const pinnedAt = fields.at !== undefined && fields.at !== null;
+        const pinnedOn = fields.structure !== undefined && fields.structure !== null;
+        if (pinnedAt === pinnedOn) this.fail(path, "must be pinned to `at` (a place on a vessel) or to `structure`, exactly one of them");
+        else if (pinnedAt) this.place(fields.at, `${path}.at`);
+        else if (typeof fields.structure !== "string" || !getStructure(fields.structure)) this.fail(`${path}.structure`, `"${String(fields.structure)}" is not a structure in this region`);
+        break;
+      }
       case "pulse":
         this.pulse(fields, path);
+        if (fields.reverse !== undefined && typeof fields.reverse !== "boolean") this.fail(`${path}.reverse`, "must be true or false");
         break;
       case "block":
         this.place(fields.at, `${path}.at`);

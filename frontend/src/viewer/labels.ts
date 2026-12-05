@@ -127,6 +127,8 @@ export class LabelLayer {
   private readonly root: HTMLDivElement;
   private readonly svg: SVGSVGElement;
   private readonly labels = new Map<string, Label>();
+  /** Structures whose labels are left out, such as ones a scene has made faint. */
+  private muted: ReadonlySet<string> = new Set();
   private visible = true;
   /** True when the camera or the scene changed, so visible anchors must be chosen again. */
   private stale = true;
@@ -179,6 +181,12 @@ export class LabelLayer {
     this.visible = visible;
     this.root.hidden = !visible;
     if (visible) this.invalidate();
+  }
+
+  /** Leave these structures' labels out. Replaces the previous set. */
+  setMuted(structureIds: ReadonlySet<string>): void {
+    this.muted = new Set(structureIds);
+    this.stale = true;
   }
 
   /** Call when the camera moves or structures are shown or hidden. */
@@ -267,7 +275,7 @@ export class LabelLayer {
       right: [],
     };
     for (const label of this.labels.values()) {
-      const anchor = label.anchor && project(label.anchor);
+      const anchor = !this.muted.has(label.structureId) && label.anchor && project(label.anchor);
       if (!anchor || !anchor.onScreen) {
         this.hide(label);
         continue;
