@@ -1,4 +1,5 @@
 import * as backend from "../api.ts";
+import type { SessionOptions } from "./options.ts";
 import {
   checkChatReply,
   checkPart,
@@ -13,7 +14,7 @@ import {
   type Summary,
   type TutorQuestion,
 } from "./format.ts";
-import { currentPart, nextNeeds, playerStore, type ChatLine, type PlayerStore, type SessionMessage } from "./player.ts";
+import { currentPart, nextNeeds, playerStore, type ChatLine, type PlayerState, type PlayerStore, type SessionMessage } from "./player.ts";
 
 /** The backend calls a live session makes; lets tests pass a stand-in. */
 export type SessionApi = Pick<typeof backend, "startSession" | "replyToTutor" | "chat" | "nextPart" | "sendAnswer" | "finishSession"> &
@@ -54,6 +55,13 @@ function toBase64(file: Blob): Promise<string> {
  * backend and feeds what comes back into the player. A recorded session never
  * needs the backend, so for one of those `advance` simply steps on.
  */
+/** Whether the part on screen is a question or case the student got wrong at least once: after the last part, the tutor may add one. */
+function missedLast(state: PlayerState): boolean {
+  const part = currentPart(state);
+  if (part?.kind !== "click_case" && part?.kind !== "multiple_choice") return false;
+  return state.answers.some((answer) => answer.part_id === part.id && !answer.correct);
+}
+
 export class LiveSessions {
   private readonly player: PlayerStore;
   private readonly api: SessionApi;
@@ -71,13 +79,13 @@ export class LiveSessions {
    * An empty request opens the model to explore. Returns the structures the tutor's
    * answer points to, if its first reply was an answer, for the caller to select.
    */
-  async start(request: string, notes: (Blob & { name: string }) | null): Promise<string[]> {
+  async start(request: string, notes: (Blob & { name: string }) | null, options?: SessionOptions): Promise<string[]> {
     this.player.close();
     this.player.setPending(true);
     try {
       const upload = notes ? { filename: notes.name, data: await toBase64(notes) } : null;
       const key = newProgressKey();
-      const reply = await this.watching(key, () => this.api.startSession(request, upload, key));
+      const reply = await this.watching(key, () => this.api.startSession(request, upload, key, options));
       return await this.open(reply, []);
     } catch (error) {
       this.player.setError(messageOf(error));
@@ -184,6 +192,8 @@ export class LiveSessions {
     try {
       if (stuckAtStart || needs === "part") {
         await this.fetchPart(runId);
+      } else if (missedLast(state) && (await this.fetchPart(runId, true))) {
+        // The tutor added a part after the last one, for what the student got wrong; the summary comes after it.
       } else {
         const sessionId = state.session.session_id;
         const summary = await this.watching(sessionId, () => this.api.finishSession(sessionId));
@@ -226,16 +236,21 @@ export class LiveSessions {
     return this.player.getState().runId === runId;
   }
 
-  private async fetchPart(runId: string | null): Promise<void> {
+  /** Fetch the next part and add it. With `mayBeNone`, no part left is not an error; returns whether a part came. */
+  private async fetchPart(runId: string | null, mayBeNone = false): Promise<boolean> {
     const sessionId = this.player.getState().session?.session_id;
-    if (!sessionId) return;
+    if (!sessionId) return false;
     const reply = (await this.watching(sessionId, () => this.api.nextPart(sessionId))) as { part?: unknown; plan?: unknown } | null;
     // The student may have opened another session while this was on its way.
-    if (!this.isCurrent(runId)) return;
-    if (reply?.part == null) throw new Error("The backend has no more parts for this session.");
+    if (!this.isCurrent(runId)) return false;
+    if (reply?.part == null) {
+      if (mayBeNone) return false;
+      throw new Error("The backend has no more parts for this session.");
+    }
     mustFit(checkPart(reply.part), "a part");
     if (Array.isArray(reply.plan)) this.player.setPlan(reply.plan as PlanItem[]);
     this.player.addPart(reply.part as Part);
+    return true;
   }
 
   /** Send each new answer of a live session to the backend, once. */

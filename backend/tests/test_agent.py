@@ -205,11 +205,11 @@ def test_plan_looks_things_up_then_hands_in_a_plan():
     assert "Septal branches" in first_results[1]["content"]
     # The plan with too few parts was sent back with the reason.
     rejected = llm.asked[2][1][-1]["content"][0]
-    assert rejected["is_error"] is True and "between two and five" in rejected["content"]
+    assert rejected["is_error"] is True and "between 2 and 5 parts" in rejected["content"]
     # Every request was timed and labelled with what came of it.
     timings = agent.usage.timings
     assert [t["stage"] for t in timings] == ["plan"] * 3
-    assert [t["did"] for t in timings] == ["lookups: describe, branches_of", "submit_plan rejected: parts: plan between two and five parts", "submit_plan accepted"]
+    assert [t["did"] for t in timings] == ["lookups: describe, branches_of", "submit_plan rejected: parts: plan between 2 and 5 parts for this standard teach session", "submit_plan accepted"]
     assert all(t["claude_seconds"] >= 0 and t["here_seconds"] >= 0 for t in timings)
     assert timings[0]["output_tokens"] == 200 and timings[0]["input_tokens"] == 1000
     assert agent.usage.claude_seconds >= 0

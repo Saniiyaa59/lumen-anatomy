@@ -80,3 +80,8 @@ def test_the_browser_can_ask_by_its_own_key_while_a_session_starts_and_by_sessio
         future.exception()
     assert client.get(f"/api/sessions/progress/{session_id}").json() == {"working": []}
     assert client.get("/api/sessions/progress/no-such-key").json() == {"working": []}
+
+
+def test_the_vein_whose_name_the_atlas_lost_is_described_by_what_it_joins():
+    assert region.name_of("unnamed_coronary_sinus") == "Unnamed vessel (Coronary sinus)"
+    assert "?" not in describe_lookup("describe", {"id": "unnamed_coronary_sinus"}, region, articles)

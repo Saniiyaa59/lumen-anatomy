@@ -20,6 +20,12 @@ Link = Annotated[str, Field(pattern=r"^https?://")]
 PartKind = Literal["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene"]
 
 
+# How a session is run, chosen by the student before it starts. "teach" explains and checks;
+# "quiz" is mostly quick questions; "exam" is harder, exam-style questions with little teaching.
+SessionMode = Literal["teach", "quiz", "exam"]
+# How many parts the plan has, within the range each mode allows (PLAN_SIZES in app/agent.py).
+SessionLength = Literal["short", "standard", "long"]
+
 # What a learner id may look like: the browser makes one with crypto.randomUUID.
 LEARNER_ID = r"^[A-Za-z0-9_-]{8,64}$"
 
@@ -487,6 +493,8 @@ class StartRequest(_Model):
     # A random id the browser made up once and keeps (frontend/src/learner.ts), so the tutor can
     # remember this student's mistakes from one session to the next (app/learners.py). Optional.
     learner_id: str | None = Field(default=None, pattern=LEARNER_ID)
+    mode: SessionMode = "teach"
+    length: SessionLength = "standard"
 
 
 class ClickAnswer(_Model):

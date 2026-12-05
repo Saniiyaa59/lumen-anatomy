@@ -73,9 +73,9 @@ describe("checks for a session that is still arriving", () => {
 describe("LiveSessions", () => {
   it("starts a session, shows the plan and loads the first part", async () => {
     const { api, player, live } = fakeBackend();
-    await live.start("Prepare me on coronary dominance", null);
+    await live.start("Prepare me on coronary dominance", null, { mode: "quiz", length: "short" });
     const state = player.getState();
-    expect(api.startSession).toHaveBeenCalledWith("Prepare me on coronary dominance", null, expect.any(String));
+    expect(api.startSession).toHaveBeenCalledWith("Prepare me on coronary dominance", null, expect.any(String), { mode: "quiz", length: "short" });
     expect(state).toMatchObject({ live: true, pending: false, error: null, index: 0 });
     expect(state.session?.request).toBe("Prepare me on coronary dominance");
     expect(state.session?.plan).toHaveLength(TOTAL);
@@ -124,6 +124,39 @@ describe("LiveSessions", () => {
     await live.advance();
     expect(api.finishSession).toHaveBeenCalledWith("s1");
     expect(player.getState().index).toBe(TOTAL);
+    expect(player.getState().session?.summary).toEqual(sample.summary);
+  });
+
+  /** Play to the last part, the sample's question, and pick a wrong answer on it. */
+  async function wrongOnTheLast(overrides: Partial<SessionApi> = {}) {
+    const backend = fakeBackend(overrides);
+    await backend.live.start("Prepare me", null);
+    for (let step = 1; step < TOTAL; step++) await backend.live.advance();
+    const question = currentPart(backend.player.getState());
+    if (question?.kind !== "multiple_choice") throw new Error("the sample should end with a question");
+    backend.player.pick(question.options.findIndex((option) => !option.correct));
+    return backend;
+  }
+
+  it("after a wrong answer on the last part, asks for one more part before the summary", async () => {
+    const extra = { ...structuredClone(sample.parts[0]), id: "x1-again", title: "The origins again" };
+    const plan = [...sample.plan, { part_id: "x1-again", title: "The origins again", kind: "demonstration" }];
+    let given = 0;
+    const { api, player, live } = await wrongOnTheLast({
+      nextPart: async () => (given++ < TOTAL ? { part: structuredClone(sample.parts[given - 1]), plan: sample.plan, done: false } : { part: extra, plan, done: false }),
+    });
+    await live.advance();
+    expect(api.finishSession).not.toHaveBeenCalled();
+    expect(currentPart(player.getState())?.id).toBe("x1-again");
+    await live.advance();
+    expect(api.finishSession).toHaveBeenCalledWith("s1");
+  });
+
+  it("goes on to the summary when the tutor adds nothing after a wrong last answer", async () => {
+    const { api, player, live } = await wrongOnTheLast();
+    await live.advance();
+    expect(api.nextPart).toHaveBeenCalledTimes(TOTAL + 1);
+    expect(api.finishSession).toHaveBeenCalledWith("s1");
     expect(player.getState().session?.summary).toEqual(sample.summary);
   });
 

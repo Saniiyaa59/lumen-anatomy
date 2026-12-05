@@ -86,6 +86,8 @@ _builders = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lumen-build")
 # the student moves on quickly. Parts built at the same time can't see each other's wording,
 # and a plan changed in chat wastes what was built for it, so it is not more.
 BUILD_AHEAD = 2
+# Quiz questions are answered quickly, so a quiz session builds one more part ahead.
+BUILD_AHEAD_BY_MODE = {"quiz": 3}
 # Parts the agent may add after wrong answers, in one session. With no limit, a student
 # who guesses through the options gets a part added after nearly every question.
 MAX_EXTRAS = 2
@@ -178,7 +180,8 @@ class AgentTutor:
 
     def prepare(self, index: int) -> None:
         """Start building the parts at this place in the plan and the BUILD_AHEAD - 1 after it, unless they are already under way."""
-        for item in self.brief.plan[index : index + BUILD_AHEAD]:
+        ahead = BUILD_AHEAD_BY_MODE.get(self.brief.mode, BUILD_AHEAD)
+        for item in self.brief.plan[index : index + ahead]:
             if item.part_id not in self.building:
                 self.building[item.part_id] = _builders.submit(self.agent.build, self.brief, item)
 
@@ -210,10 +213,8 @@ class AgentTutor:
         if not isinstance(last, (ClickCase, MultipleChoice)) or last.id in self.replanned or last.id in self.deciding or not self._may_add_after(last):
             return
         tries = [answer for answer in answers if answer.part_id == last.id]
-        # After the plan's last part the browser goes to the summary and never asks for another part,
-        # so a part added there could not be shown.
-        if self.brief.plan and self.brief.plan[-1].part_id == last.id:
-            return
+        # After the plan's last part too: the browser asks for one more part before the summary
+        # when the last was answered wrong at least once (advance in frontend/src/session/live.ts).
         if _finished(last, tries) and any(not answer.correct for answer in tries):
             self.deciding[last.id] = _builders.submit(self._decide_and_build, last, tries)
 
@@ -411,6 +412,8 @@ def _dump_brief(brief: Brief) -> dict[str, Any]:
         "built": [part.model_dump(mode="json", by_alias=True) for part in brief.built],
         "history": brief.history,
         "notebook": [asdict(checked) for checked in brief.notebook],
+        "mode": brief.mode,
+        "length": brief.length,
     }
 
 
@@ -431,6 +434,8 @@ def _restore_brief(session_id: str, data: dict[str, Any]) -> Brief:
         built=[PART_ADAPTER.validate_python(part) for part in data["built"]],
         history=data.get("history", ""),  # sessions saved before the tutor remembered students have none
         notebook=[Checked.from_json(checked) for checked in data.get("notebook", [])],
+        mode=data.get("mode", "teach"),  # sessions saved before modes were teach sessions
+        length=data.get("length", "standard"),
     )
 
 
@@ -595,7 +600,7 @@ def start_session(body: StartRequest) -> SessionStart | TutorQuestion:
             _progress[session_id] = agent.progress
             if body.progress_key:
                 _progress[body.progress_key] = agent.progress
-            brief = Brief(request=request, history=history)
+            brief = Brief(request=request, history=history, mode=body.mode, length=body.length)
             if body.notes:
                 brief.notes_file = body.notes.filename
                 brief.pages = read_pages(notes)

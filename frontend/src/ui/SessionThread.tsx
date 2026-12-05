@@ -7,6 +7,7 @@ import { askOptions, atlasTitle, parseSession, type ClickCase, type DamageSlider
 import { inTarget } from "../session/grade.ts";
 import { lastTime, type LastTime } from "../session/lastTime.ts";
 import { liveSessions } from "../session/live.ts";
+import { LENGTHS, loadOptions, MODES, saveOptions, type SessionOptions } from "../session/options.ts";
 import { currentBeat, currentPart, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
 
 const KIND_NAMES: Record<Part["kind"], string> = {
@@ -31,10 +32,40 @@ function selectIfNothing(pointTo: string[]): void {
   if (pointTo.length > 0 && selectionStore.getState().selected.length === 0) selectionStore.set(pointTo);
 }
 
-/** Ask the backend for a session on what the student typed, with their notes if they attached any. Empty: just explore. */
+/** Ask the backend for a session on what the student typed, with their notes if they attached any, run the way they picked last. Empty: just explore. */
 function startSession(request: string, notes: File | null): void {
   selectionStore.clear();
-  void liveSessions.start(request, notes).then(selectIfNothing);
+  void liveSessions.start(request, notes, loadOptions()).then(selectIfNothing);
+}
+
+/** How the session will be run: teach, quiz or exam, and how long. Kept for next time. */
+function SessionPicker({ disabled }: { disabled: boolean }) {
+  const [options, setOptions] = useState<SessionOptions>(loadOptions);
+  const pick = (changed: Partial<SessionOptions>) => {
+    const next = { ...options, ...changed };
+    setOptions(next);
+    saveOptions(next);
+  };
+  const hint = MODES.find((mode) => mode.value === options.mode)?.hint;
+  return (
+    <div className="thread-picker">
+      <div className="thread-segments" role="group" aria-label="How the session is run">
+        {MODES.map((mode) => (
+          <button key={mode.value} type="button" aria-pressed={options.mode === mode.value} disabled={disabled} onClick={() => pick({ mode: mode.value })}>
+            {mode.label}
+          </button>
+        ))}
+      </div>
+      <div className="thread-segments thread-segments-small" role="group" aria-label="How long the session is">
+        {LENGTHS.map((length) => (
+          <button key={length.value} type="button" aria-pressed={options.length === length.value} disabled={disabled} onClick={() => pick({ length: length.value })}>
+            {length.label}
+          </button>
+        ))}
+      </div>
+      {hint && <p className="thread-picker-hint">{hint}</p>}
+    </div>
+  );
 }
 
 /** Play the sample held in the app itself, with no backend. The way out when the backend can't be reached. */
@@ -537,6 +568,7 @@ function StartScreen({ state }: { state: PlayerState }) {
     <div className="thread-start">
       <h2>What do you need to be ready for?</h2>
       <p>Tell the tutor a topic. It builds a study session on the model: it shows, asks you to click where, and explains from your notes and the atlas.</p>
+      <SessionPicker disabled={state.pending} />
       {remembered && !state.pending && <LastTimeNote remembered={remembered} />}
       <button type="button" className="thread-suggestion" disabled={state.pending} onClick={() => startSession(SUGGESTION, null)}>
         Blood supply of the heart

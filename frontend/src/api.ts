@@ -1,4 +1,5 @@
 import { learnerId } from './learner.ts'
+import type { SessionOptions } from './session/options.ts'
 import type { Answer } from './session/format.ts'
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8000'
@@ -103,11 +104,12 @@ export interface NotesUpload {
 // the caller checks them against the format and the loaded model.
 
 /** `progressKey` is any string the browser makes up, to ask with getProgress what the tutor is doing before the session has an id. */
-export function startSession(request: string, notes: NotesUpload | null, progressKey?: string): Promise<unknown> {
+export function startSession(request: string, notes: NotesUpload | null, progressKey?: string, options?: SessionOptions): Promise<unknown> {
   const learner = learnerId()
   return post('/api/sessions', {
     request,
     notes,
+    ...(options ?? {}),
     ...(progressKey ? { progress_key: progressKey } : {}),
     ...(learner ? { learner_id: learner } : {}),
   })

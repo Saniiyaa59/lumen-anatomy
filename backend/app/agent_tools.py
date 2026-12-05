@@ -346,7 +346,7 @@ SUBMIT_PLAN_TOOL: dict[str, Any] = {
         "properties": {
             "can_show": {"type": "array", "items": {"type": "string"}, "description": "Short sentences: what the model can show for this request."},
             "words_only": {"type": "array", "items": {"type": "string"}, "description": "Short sentences: what matters for this request but can only be explained, because the model lacks it."},
-            "parts": {"type": "array", "items": _PLANNED_PART, "minItems": 2, "maxItems": 5, "description": "Two to five parts, in order."},
+            "parts": {"type": "array", "items": _PLANNED_PART, "minItems": 2, "maxItems": 12, "description": "The parts, in order. The task says how many this session takes."},
         },
         "required": ["can_show", "words_only", "parts"],
     },
@@ -395,7 +395,7 @@ ANSWER_STUDENT_TOOL: dict[str, Any] = {
                 "type": "array",
                 "items": _PLANNED_PART,
                 "minItems": 1,
-                "maxItems": 5,
+                "maxItems": 12,
                 "description": "Only to change direction: one to five parts that replace every part the student has not been given yet. Leave it out to keep the plan.",
             },
         },
