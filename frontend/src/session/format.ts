@@ -253,8 +253,20 @@ export interface SessionStart {
 /** A question the tutor asks before it plans, when it can't tell what to cover. */
 export interface Question {
   text: string;
-  /** Answers the student can pick with one click; they can also type their own. */
+  /** Answers the student can pick with one click. The app adds "Other" after them, with a box to type in. */
   options: string[];
+}
+
+/** How many of a question's answers are shown as buttons, before "Other". */
+export const MAX_ASK_OPTIONS = 3;
+
+/**
+ * The answers to show as buttons under a question from the tutor. The backend sends at most
+ * three and never "Other"; a session saved before that rule may hold more, or an "Other" of
+ * its own, which would sit beside the app's.
+ */
+export function askOptions(question: Question): string[] {
+  return question.options.filter((option) => option.trim().toLowerCase() !== "other").slice(0, MAX_ASK_OPTIONS);
 }
 
 /** The backend's first reply when the tutor asks something before planning. Answered with `/reply`. */

@@ -1,41 +1,30 @@
 /*
- * Everything around the 3D view that belongs to study sessions: the rail on
- * the left (ui/SessionRail.tsx), the draggable border (ui/SplitHandle.tsx) and
- * the conversation on the right (ui/SessionThread.tsx).
+ * Everything around the 3D view that belongs to study sessions: the sessions
+ * menu under the top bar (ui/SessionMenu.tsx), the draggable border
+ * (ui/SplitHandle.tsx) and the session panel on the right (ui/SessionThread.tsx).
  */
 
-/* ---- The rail: new session and history ---- */
+/* ---- The sessions menu: new session and history ---- */
 
-.rail {
+.menu {
+  position: absolute;
+  top: 60px;
+  left: 12px;
+  z-index: 4;
   display: flex;
   flex-direction: column;
-  flex: none;
   gap: 4px;
-  width: 220px;
-  padding: 10px 8px;
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  width: 280px;
+  max-height: min(70%, 520px);
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
   font-size: 13px;
-  background: #12161b;
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
-.rail[data-collapsed='true'] {
-  width: 52px;
-  align-items: center;
-}
-
-.rail-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-}
-
-.rail-brand {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.rail button {
+.menu button {
   border: 0;
   font: inherit;
   color: inherit;
@@ -43,67 +32,48 @@
   cursor: pointer;
 }
 
-.rail-icon {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  color: rgba(232, 236, 239, 0.75);
+.menu-entry:hover,
+.menu-remove:hover {
+  background: var(--fill-2);
 }
 
-.rail-icon:hover,
-.rail-entry:hover,
-.rail-remove:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.rail-new {
+.menu .menu-new {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 34px;
-  margin-top: 6px;
   padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  border-radius: 8px;
-  font-weight: 600 !important;
-}
-
-.rail[data-collapsed='true'] .rail-new {
-  justify-content: center;
-  width: 34px;
-  padding: 0;
-}
-
-.rail-new:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.rail h2 {
-  margin: 16px 0 4px;
-  padding: 0 10px;
-  font-size: 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgba(232, 236, 239, 0.5);
 }
 
-.rail-empty,
-.rail-note {
+.menu .menu-new:hover {
+  background: var(--fill-1);
+}
+
+.menu h2 {
+  margin: 10px 0 2px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.menu-empty,
+.menu-note {
   margin: 0;
   padding: 0 10px;
   font-size: 12px;
-  color: rgba(232, 236, 239, 0.45);
+  color: var(--text-3);
 }
 
-.rail-note {
-  margin-top: auto;
-  padding-top: 8px;
+.menu-note {
+  padding-top: 6px;
+  padding-bottom: 2px;
 }
 
-.rail-list {
+.menu-list {
   flex: 1;
   min-height: 0;
   margin: 0;
@@ -112,17 +82,18 @@
   list-style: none;
 }
 
-.rail-list li {
+.menu-list li {
   display: flex;
   align-items: center;
   border-radius: 8px;
 }
 
-.rail-list li[data-current='true'] {
-  background: rgba(79, 156, 240, 0.18);
+.menu-list li[data-current='true'] {
+  color: var(--accent);
+  background: var(--accent-bg);
 }
 
-.rail-entry {
+.menu-entry {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -132,31 +103,31 @@
   text-align: left;
 }
 
-.rail-entry-title {
+.menu-entry-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.rail-entry-when {
+.menu-entry-when {
   font-size: 11px;
-  color: rgba(232, 236, 239, 0.45);
+  color: var(--text-3);
 }
 
-.rail-remove {
+.menu .menu-remove {
   flex: none;
   width: 24px;
   height: 24px;
   margin-right: 4px;
   border-radius: 6px;
-  font-size: 15px !important;
+  font-size: 15px;
   line-height: 1;
-  color: rgba(232, 236, 239, 0.5) !important;
+  color: var(--text-3);
   opacity: 0;
 }
 
-.rail-list li:hover .rail-remove,
-.rail-remove:focus-visible {
+.menu-list li:hover .menu-remove,
+.menu-remove:focus-visible {
   opacity: 1;
 }
 
@@ -165,43 +136,46 @@
 .split-handle {
   position: relative;
   flex: none;
-  width: 7px;
-  margin: 0 -3px;
+  width: 9px;
+  margin: 0 -2px;
   z-index: 3;
   cursor: col-resize;
   touch-action: none;
 }
 
-/* The visible line is thin; the handle around it is wider so it is easy to grab. */
+/* Nothing shows until the border is pointed at; then a short bar marks where to drag. */
 .split-handle::after {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 50%;
   left: 3px;
-  width: 1px;
-  background: rgba(255, 255, 255, 0.1);
-  transition: background 0.12s, width 0.12s, left 0.12s;
+  width: 3px;
+  height: 44px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  transform: translateY(-50%);
+  transition: background 0.12s, height 0.12s;
 }
 
 .split-handle:hover::after,
 .split-handle:active::after,
 .split-handle:focus-visible::after {
-  left: 2px;
-  width: 3px;
-  background: #4f9cf0;
+  height: 88px;
+  background: var(--accent);
 }
 
 .split-handle:focus-visible {
   outline: none;
 }
 
-/* ---- The session as a conversation ---- */
+/* ---- The session as a conversation, in a panel floating beside the model ---- */
 
 .thread-column {
   display: flex;
   flex: none;
+  box-sizing: border-box;
   min-width: 0;
+  padding: 12px 12px 12px 4px;
 }
 
 .thread {
@@ -209,9 +183,13 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
   font-size: 14px;
   line-height: 1.5;
-  background: #151a20;
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .thread h2,
@@ -225,7 +203,7 @@
 
 .thread-header {
   padding: 12px 18px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid var(--line);
 }
 
 .thread-header h2 {
@@ -238,7 +216,7 @@
 
 .thread-header p {
   font-size: 12px;
-  color: rgba(232, 236, 239, 0.55);
+  color: var(--text-3);
 }
 
 .thread-scroll {
@@ -257,13 +235,14 @@
   max-width: 85%;
   padding: 8px 14px;
   border-radius: 16px 16px 4px 16px;
-  background: #2b5f9e;
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .thread-card {
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--fill-1);
 }
 
 .thread-card-open {
@@ -271,8 +250,8 @@
 }
 
 .thread-card-open[aria-current='step'] {
-  border-color: rgba(79, 156, 240, 0.55);
-  background: rgba(79, 156, 240, 0.06);
+  border-color: var(--accent-line);
+  background: var(--accent-bg);
 }
 
 /* A part the student has moved on from: one line that reopens it. */
@@ -284,12 +263,12 @@
   padding: 9px 14px;
   font: inherit;
   text-align: left;
-  color: rgba(232, 236, 239, 0.7);
+  color: var(--text-2);
   cursor: pointer;
 }
 
 .thread-card-closed:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--fill-2);
 }
 
 .thread-card-title {
@@ -300,7 +279,7 @@
 .thread-card-note {
   flex: none;
   font-size: 12px;
-  color: rgba(232, 236, 239, 0.5);
+  color: var(--text-3);
 }
 
 .thread-step {
@@ -311,8 +290,8 @@
   height: 20px;
   border-radius: 50%;
   font-size: 11px;
-  color: #101418;
-  background: rgba(126, 226, 168, 0.85);
+  color: var(--on-accent);
+  background: var(--good);
 }
 
 .thread-kind {
@@ -320,7 +299,7 @@
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #8fc1ff;
+  color: var(--accent);
 }
 
 .thread-card h3 {
@@ -332,7 +311,7 @@
   margin-top: 10px;
   font-size: 12px;
   font-weight: 600;
-  color: rgba(232, 236, 239, 0.55);
+  color: var(--text-3);
 }
 
 .thread-plan {
@@ -342,26 +321,26 @@
 
 .thread-plan li {
   padding: 2px 0;
-  color: rgba(232, 236, 239, 0.75);
+  color: var(--text-2);
 }
 
 .thread-plan li[data-done='true'] {
-  color: rgba(232, 236, 239, 0.45);
+  color: var(--text-3);
 }
 
 .thread-plan li[aria-current='step'] {
   font-weight: 600;
-  color: #e8ecef;
+  color: var(--text);
 }
 
 .thread-scope {
   margin-top: 8px;
   font-size: 13px;
-  color: rgba(232, 236, 239, 0.75);
+  color: var(--text-2);
 }
 
 .thread-scope summary {
-  color: #8fc1ff;
+  color: var(--accent);
   cursor: pointer;
 }
 
@@ -391,11 +370,11 @@
   display: inline-block;
   margin-top: 3px;
   font-size: 12px;
-  color: rgba(232, 236, 239, 0.5);
+  color: var(--text-3);
 }
 
 a.source {
-  color: #8fc1ff;
+  color: var(--accent);
   text-decoration: none;
 }
 
@@ -406,7 +385,7 @@ a.source:hover {
 .thread-task {
   margin: 4px 0 14px;
   padding-bottom: 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid var(--line);
 }
 
 /* A case's task comes last in its card, so it needs no line under it. */
@@ -419,7 +398,7 @@ a.source:hover {
 .thread-hint {
   margin-top: 8px !important;
   font-size: 12px;
-  color: rgba(232, 236, 239, 0.55);
+  color: var(--text-3);
 }
 
 .thread-slider {
@@ -430,7 +409,7 @@ a.source:hover {
 
 .thread-slider input {
   width: 100%;
-  accent-color: #fff3b0;
+  accent-color: var(--damage);
 }
 
 /* A scene's step controls: back, play or pause, next, and a dot per step. */
@@ -444,20 +423,20 @@ a.source:hover {
 .scene-controls > button {
   min-width: 32px;
   padding: 4px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--line-strong);
   border-radius: 999px;
   font: inherit;
-  color: #e8ecef;
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  background: var(--fill-1);
   cursor: pointer;
 }
 
 .scene-controls > button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--fill-2);
 }
 
 .scene-controls > button:disabled {
-  color: rgba(232, 236, 239, 0.3);
+  color: var(--text-disabled);
   cursor: default;
 }
 
@@ -471,34 +450,34 @@ a.source:hover {
   width: 10px;
   height: 10px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.35);
+  border: 1px solid var(--line-strong);
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
 }
 
 .scene-dot[data-state='seen'] {
-  background: rgba(255, 255, 255, 0.35);
+  background: var(--line-strong);
 }
 
 .scene-dot[data-state='current'] {
-  border-color: #39e6ff;
-  background: #39e6ff;
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 /* Text that changes as the slider moves. */
 .statement-live {
   margin: 12px 0 0;
   padding: 8px 10px;
-  border-left: 3px solid #fff3b0;
+  border-left: 3px solid var(--damage);
   border-radius: 0 6px 6px 0;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--fill-1);
 }
 
 .thread-story {
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--fill-2);
 }
 
 .thread-question {
@@ -517,12 +496,12 @@ a.source:hover {
 
 .thread-option {
   padding: 8px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   font: inherit;
   text-align: left;
   color: inherit;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--fill-1);
   cursor: pointer;
 }
 
@@ -539,10 +518,10 @@ a.source:hover {
   place-items: center;
   width: 20px;
   height: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid var(--line-strong);
   border-radius: 4px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--text-2);
 }
 
 .thread-option[data-state='correct'] {
@@ -565,8 +544,8 @@ a.source:hover {
 }
 
 .thread-option:hover:not(:disabled) {
-  border-color: #8fc1ff;
-  background: rgba(143, 193, 255, 0.1);
+  border-color: var(--accent);
+  background: var(--accent-bg);
 }
 
 .thread-option:disabled {
@@ -574,32 +553,32 @@ a.source:hover {
 }
 
 .thread-option[data-state='wrong'] {
-  border-color: #ff5a5a;
-  color: rgba(255, 255, 255, 0.6);
+  border-color: var(--bad);
+  color: var(--text-3);
   text-decoration: line-through;
 }
 
 .thread-option[data-state='correct'] {
-  border-color: #4ade80;
-  background: rgba(74, 222, 128, 0.12);
+  border-color: var(--good);
+  background: var(--good-bg);
 }
 
 .thread-feedback {
   margin-top: 12px;
   padding: 10px 12px;
-  border-left: 3px solid #ff5a5a;
+  border-left: 3px solid var(--bad);
   border-radius: 0 8px 8px 0;
-  background: rgba(255, 90, 90, 0.1);
+  background: var(--bad-bg);
 }
 
 .thread-feedback[data-verdict='correct'] {
-  border-color: #4ade80;
-  background: rgba(74, 222, 128, 0.1);
+  border-color: var(--good);
+  background: var(--good-bg);
 }
 
 .thread-feedback[data-verdict='revealed'] {
-  border-color: #8fc1ff;
-  background: rgba(143, 193, 255, 0.1);
+  border-color: var(--accent);
+  background: var(--accent-bg);
 }
 
 .thread-feedback strong {
@@ -612,7 +591,7 @@ a.source:hover {
   padding: 0;
   border: 0;
   font: inherit;
-  color: #8fc1ff;
+  color: var(--accent);
   background: none;
   cursor: pointer;
 }
@@ -627,36 +606,36 @@ a.source:hover {
   justify-content: space-between;
   gap: 8px;
   padding: 10px 18px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--line);
 }
 
 .thread-nav button {
   padding: 6px 18px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--line-strong);
   border-radius: 999px;
   font: inherit;
-  color: #e8ecef;
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  background: var(--fill-2);
   cursor: pointer;
 }
 
 .thread-nav button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--fill-2);
 }
 
 .thread-nav button:disabled {
-  color: rgba(232, 236, 239, 0.3);
+  color: var(--text-disabled);
   cursor: default;
 }
 
 .thread-nav .thread-primary {
-  border-color: #4f9cf0;
-  color: #101418;
-  background: #4f9cf0;
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .thread-nav .thread-primary:hover:not(:disabled) {
-  background: #6aaef5;
+  background: var(--accent-hover);
 }
 
 /* Before any session: what the tutor does and how to begin. */
@@ -676,35 +655,97 @@ a.source:hover {
 }
 
 .thread-start > p {
-  color: rgba(232, 236, 239, 0.75);
+  color: var(--text-2);
 }
 
 .thread-suggestion {
   padding: 7px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid var(--line-strong);
   border-radius: 999px;
   font: inherit;
-  color: #e8ecef;
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  background: var(--fill-2);
   cursor: pointer;
 }
 
 .thread-suggestion:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--fill-2);
+}
+
+/* The answers to a question from the tutor, side by side, with "Other" last and its box underneath. */
+.thread-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.thread-suggestion-other {
+  border-style: dashed;
+}
+
+.thread-suggestion-other[aria-expanded="true"] {
+  border-color: var(--accent);
+  border-style: solid;
+}
+
+.thread-other {
+  display: flex;
+  flex-basis: 100%;
+  gap: 6px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--fill-1);
+}
+
+.thread-other:focus-within {
+  border-color: var(--accent);
+}
+
+.thread-other input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  outline: none;
+  font: inherit;
+  color: var(--text);
+  background: none;
+}
+
+.thread-other input::placeholder {
+  color: var(--text-3);
+}
+
+.thread-other button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--on-accent);
+  background: var(--accent);
+  cursor: pointer;
+}
+
+.thread-other button:disabled {
+  color: var(--text-disabled);
+  background: none;
+  cursor: default;
 }
 
 /* A line saying the backend is being waited on, and a box for what went wrong. */
 .thread-status {
   font-size: 13px;
-  color: rgba(232, 236, 239, 0.6);
+  color: var(--text-3);
 }
 
 .thread-error {
   padding: 10px 12px;
-  border-left: 3px solid #ff5a5a;
+  border-left: 3px solid var(--bad);
   border-radius: 0 8px 8px 0;
   font-size: 13px;
-  background: rgba(255, 90, 90, 0.1);
+  background: var(--bad-bg);
 }
 
 .thread-error .thread-link {
@@ -712,7 +753,7 @@ a.source:hover {
 }
 
 .thread-suggestion:disabled {
-  color: rgba(232, 236, 239, 0.4);
+  color: var(--text-3);
   cursor: default;
 }
 
@@ -720,9 +761,9 @@ a.source:hover {
 .composer {
   margin: 12px 18px 16px;
   padding: 5px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid var(--line-strong);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--fill-1);
 }
 
 .composer-row {
@@ -741,7 +782,7 @@ a.source:hover {
   padding: 2px 4px 2px 10px;
   border-radius: 999px;
   font-size: 12px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
 }
 
 .composer-file span {
@@ -758,7 +799,7 @@ a.source:hover {
 }
 
 .composer:focus-within {
-  border-color: #4f9cf0;
+  border-color: var(--accent);
 }
 
 .composer input {
@@ -768,12 +809,12 @@ a.source:hover {
   border: 0;
   outline: none;
   font: inherit;
-  color: #e8ecef;
+  color: var(--text);
   background: none;
 }
 
 .composer input::placeholder {
-  color: rgba(232, 236, 239, 0.45);
+  color: var(--text-3);
 }
 
 .composer button {
@@ -784,18 +825,18 @@ a.source:hover {
   height: 32px;
   border: 0;
   border-radius: 10px;
-  color: rgba(232, 236, 239, 0.75);
+  color: var(--text-2);
   background: none;
   cursor: pointer;
 }
 
 .composer .composer-send {
-  color: #101418;
-  background: #4f9cf0;
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .composer button:disabled {
-  color: rgba(232, 236, 239, 0.3);
+  color: var(--text-disabled);
   background: none;
   cursor: default;
 }
@@ -808,7 +849,7 @@ a.source:hover {
   gap: 4px 8px;
   margin: 6px 0 0;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--text-2);
 }
 
 .thread-working-doing {
@@ -818,13 +859,13 @@ a.source:hover {
 .thread-working-detail::before {
   content: "·";
   margin-right: 8px;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--text-3);
 }
 
 .thread-working-time {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--text-3);
 }
 
 /* The summary: how the student did on each case and question. */
@@ -859,22 +900,22 @@ a.source:hover {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: rgba(232, 236, 239, 0.25);
+  background: var(--line-strong);
 }
 
 .thread-score-dots li[data-result='first'],
 .thread-results li[data-result='first']::before {
-  background: #4ade80;
+  background: var(--good);
 }
 
 .thread-score-dots li[data-result='later'],
 .thread-results li[data-result='later']::before {
-  background: #f5b84f;
+  background: var(--warn);
 }
 
 .thread-score-dots li[data-result='shown'],
 .thread-results li[data-result='shown']::before {
-  background: #8fc1ff;
+  background: var(--accent);
 }
 
 .thread-results {
@@ -886,7 +927,7 @@ a.source:hover {
 .thread-results li {
   position: relative;
   padding: 8px 0 8px 20px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--line);
 }
 
 .thread-results li::before {
@@ -905,13 +946,13 @@ a.source:hover {
 .thread-result-word {
   flex: none;
   font-size: 12px;
-  color: rgba(232, 236, 239, 0.55);
+  color: var(--text-3);
 }
 
 .thread-result-answer {
   margin: 4px 0 2px !important;
   font-size: 13px;
-  color: rgba(232, 236, 239, 0.8);
+  color: var(--text-2);
 }
 
 .thread-result-label {
@@ -921,16 +962,16 @@ a.source:hover {
 .thread-follow-up {
   margin: 10px 0 4px;
   padding: 8px 14px;
-  border: 1px solid #4f9cf0;
+  border: 1px solid var(--accent);
   border-radius: 8px;
   font: inherit;
-  color: #101418;
-  background: #4f9cf0;
+  color: var(--on-accent);
+  background: var(--accent);
   cursor: pointer;
 }
 
 .thread-follow-up:hover:not(:disabled) {
-  background: #6aaef5;
+  background: var(--accent-hover);
 }
 
 .thread-follow-up:disabled {

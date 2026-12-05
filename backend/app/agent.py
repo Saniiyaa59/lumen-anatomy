@@ -22,7 +22,7 @@ from typing import Any, Callable, Literal, Sequence
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app import measure, notes
-from app.agent_tools import ANSWER_STUDENT_TOOL, ASK_STUDENT_TOOL, DECIDE_TOOL, LOOKUP_TOOLS, MUST_SEE, SUBMIT_PART_TOOLS, SUBMIT_PLAN_TOOL, SUBMIT_SUMMARY_TOOL, run_lookup
+from app.agent_tools import ANSWER_STUDENT_TOOL, ASK_STUDENT_TOOL, DECIDE_TOOL, LOOKUP_TOOLS, MAX_ASK_OPTIONS, MUST_SEE, SUBMIT_PART_TOOLS, SUBMIT_PLAN_TOOL, SUBMIT_SUMMARY_TOOL, run_lookup
 from app.articles import Articles
 from app.llm import LLM, Usage
 from app.progress import Progress, describe_lookup
@@ -39,6 +39,8 @@ MAX_NOTE_FACTS = 40
 MAX_QUESTIONS = 2  # questions the tutor may ask before it must plan
 EXTRA_PREFIX = "extra"  # starts the id of a part the agent added after a wrong answer
 MIN_QUOTE_CHARS = 20
+# An answer to a question before planning that only says "something else": "Other", "Other (please say)", "None of these".
+_OTHER = re.compile(r"(others?|something else|none of (these|the above))(\s*[(:,.…-].*)?", re.IGNORECASE)
 CLICK_TOLERANCE = 0.002  # metres past the end of an answer region that still count
 
 
@@ -422,7 +424,8 @@ class Agent:
                 "If they want a session, decide whether you know what to cover. Their words, their replies and their notes decide the topic. "
                 "If they name a topic, or their notes show what it is, plan for that. "
                 "If they don't (for example \"help me with my exam tomorrow\" with no notes), do not guess: ask with ask_student, "
-                "one short question with two to four answers drawn from what this model can show. "
+                "one short question with three answers drawn from what this model can show. "
+                "The app adds \"Other\" for them to type their own, so don't offer it. "
                 "Also ask if their request is something the model can't show at all, offering the nearest things it can.\n\n"
             )
         else:
@@ -442,11 +445,13 @@ class Agent:
         def accept_question(raw: dict) -> Question:
             text = str(raw.get("question", "")).strip()
             options = [str(option).strip() for option in raw.get("options") or [] if str(option).strip()]
+            # The app adds its own "Other", so one from the agent would be there twice.
+            options = [option for option in options if not _OTHER.fullmatch(option)]
             problems = []
             if not text:
                 problems.append("question: must not be empty")
-            if len(options) > 4:
-                problems.append("options: give at most four")
+            if not 2 <= len(options) <= MAX_ASK_OPTIONS:
+                problems.append(f"options: give {MAX_ASK_OPTIONS} answers (two if only two fit), not counting \"Other\", which the app adds itself")
             if problems:
                 raise _Rejected(problems)
             return Question(text=text, options=options)

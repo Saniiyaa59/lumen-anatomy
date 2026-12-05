@@ -84,7 +84,7 @@ Frontend on http://localhost:5173 (from `frontend/`):
 npm run dev
 ```
 
-The page shows the 3D heart, which you can rotate, zoom and click, and a "Backend: connected" badge when both servers are up. In dev builds the scene controller is available in the browser console as `window.lumen` and the selection as `window.lumenSelection`. For example, `lumen.setVisibility({ layers: ['chambers'] }, false)` hides the chambers so the valves can be clicked.
+The page shows the 3D heart, which you can rotate, zoom and click, and a green dot with "Backend: connected" in the top bar when both servers are up. In dev builds the scene controller is available in the browser console as `window.lumen` and the selection as `window.lumenSelection`. For example, `lumen.setVisibility({ layers: ['chambers'] }, false)` hides the chambers so the valves can be clicked.
 
 ## Tests and checks
 

@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState, type ChangeEvent, type FormEvent
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { getTutorSource, type Working } from "../api.ts";
 import { selectionStore } from "../selection/store.ts";
-import { atlasTitle, parseSession, type ClickCase, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
+import { askOptions, atlasTitle, parseSession, type ClickCase, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
 import { inTarget } from "../session/grade.ts";
 import { liveSessions } from "../session/live.ts";
 import { currentBeat, currentPart, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
@@ -568,6 +568,50 @@ function MessageView({ message }: { message: SessionMessage }) {
   );
 }
 
+/**
+ * The answers to the tutor's open question as buttons, then "Other", which opens a box
+ * for an answer of the student's own. Escape closes the box again.
+ */
+function QuestionChoices({ options, onReply }: { options: readonly string[]; onReply: (text: string) => void }) {
+  const [other, setOther] = useState(false);
+  const [text, setText] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const answer = text.trim();
+    if (answer !== "") onReply(answer);
+  };
+  return (
+    <div className="thread-choices" role="group" aria-label="Answers">
+      {options.map((option) => (
+        <button type="button" className="thread-suggestion" key={option} onClick={() => onReply(option)}>
+          {option}
+        </button>
+      ))}
+      <button type="button" className="thread-suggestion thread-suggestion-other" aria-expanded={other} onClick={() => setOther(!other)}>
+        Other
+      </button>
+      {other && (
+        <form className="thread-other" onSubmit={submit}>
+          <input
+            type="text"
+            autoFocus
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setOther(false);
+            }}
+            placeholder="Type your own answer"
+            aria-label="Your own answer"
+          />
+          <button type="submit" disabled={text.trim() === ""}>
+            Send
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 /** Before the plan: the tutor's questions and the student's answers, with the open question's answers as buttons. */
 function Conversation({ asking, state }: { asking: Asking; state: PlayerState }) {
   const reply = (text: string) => void liveSessions.reply(text).then(selectIfNothing);
@@ -591,12 +635,8 @@ function Conversation({ asking, state }: { asking: Asking; state: PlayerState })
             </article>
           ),
         )}
-        {!state.pending &&
-          asking.question.options.map((option) => (
-            <button type="button" className="thread-suggestion" key={option} onClick={() => reply(option)}>
-              {option}
-            </button>
-          ))}
+        {/* Keyed by the question, so a second question starts with "Other" closed and its box empty. */}
+        {!state.pending && <QuestionChoices key={asking.chat.length} options={askOptions(asking.question)} onReply={reply} />}
         {state.pending && (
           <p className="thread-status" role="status">
             The tutor is thinking about your answer. This can take a minute…

@@ -14,7 +14,7 @@ import {
 import type { ClickPlace, SelectionStore } from "../selection/store.ts";
 import type { Side } from "../session/format.ts";
 import type { VisibilityStore } from "../visibility/store.ts";
-import { baseColor, HIGHLIGHT_COLOR, SELECTED_COLOR } from "./colors.ts";
+import { baseColor, HIGHLIGHT_COLOR, SELECTED_COLOR, STAGE_FALLBACK } from "./colors.ts";
 import { LabelLayer } from "./labels.ts";
 import { NoteLayer, type PlacedNote } from "./notes.ts";
 
@@ -261,8 +261,11 @@ export class SceneController {
     this.controls.minDistance = 0.3;
     this.controls.maxDistance = 8;
 
-    this.scene.background = new THREE.Color(0x101418);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.4));
+    // The scene is cleared to the page's own colour, so the model sits on the page with no edge around it.
+    const stage = getComputedStyle(document.documentElement).getPropertyValue("--stage").trim();
+    this.scene.background = new THREE.Color(stage || STAGE_FALLBACK);
+    // Light from below is the pale stage reflecting up, so undersides are shaded but not black.
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a94a8, 1.4));
     // The key light follows the camera so the side being looked at is always lit.
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
     keyLight.position.set(1, 1.5, 2);
