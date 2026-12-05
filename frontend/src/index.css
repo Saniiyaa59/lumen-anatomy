@@ -495,3 +495,34 @@ body,
   margin-top: 6px;
   color: rgba(232, 236, 239, 0.45);
 }
+
+/* Captions a scene pins to the model; positioned from viewer/notes.ts. The stem points down at the spot. */
+.scene-notes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.scene-note {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 3px 9px;
+  border: 1px solid rgba(255, 214, 120, 0.7);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: #f3f5f7;
+  background: rgba(16, 20, 24, 0.85);
+}
+
+.scene-note::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  width: 1px;
+  height: 10px;
+  background: rgba(255, 214, 120, 0.7);
+}

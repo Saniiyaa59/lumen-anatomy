@@ -18,6 +18,7 @@
   "plan": [
     { "part_id": "origins", "title": "Where the two coronary arteries start", "kind": "demonstration" },
     { "part_id": "left-divides", "title": "How the left coronary artery divides", "kind": "pulse" },
+    { "part_id": "in-and-out", "title": "Watch: in through the arteries, out through the veins", "kind": "scene" },
     { "part_id": "block-the-lad", "title": "What a blockage cuts off", "kind": "damage_slider" },
     { "part_id": "case-septum", "title": "Case: find the blockage", "kind": "click_case" },
     { "part_id": "name-the-artery", "title": "Name the artery", "kind": "multiple_choice" }
@@ -80,6 +81,70 @@
             "article": "Circumflex artery of heart",
             "url": "https://en.wikipedia.org/wiki/Circumflex_branch_of_left_coronary_artery"
           }
+        }
+      ]
+    },
+    {
+      "id": "in-and-out",
+      "kind": "scene",
+      "title": "Watch: in through the arteries, out through the veins",
+      "view": { "look_at": ["left_coronary_artery", "right_coronary_artery", "anterior_interventricular_artery"], "side": "anterior" },
+      "hide": [],
+      "statements": [],
+      "beats": [
+        {
+          "view": null,
+          "actions": [
+            { "do": "ghost", "opacity": 0.15 },
+            { "do": "tint", "structures": ["left_coronary_artery", "right_coronary_artery", "anterior_interventricular_artery", "circumflex_artery_of_heart"], "role": "oxygen_rich" },
+            { "do": "note", "text": "from the aorta", "at": { "piece": "left_coronary_artery.0", "at": 0.001 }, "structure": null },
+            { "do": "pulse", "from": { "piece": "left_coronary_artery.0", "at": 0.001 }, "to": null, "reverse": false },
+            { "do": "pulse", "from": { "piece": "right_coronary_artery.0", "at": 0.001 }, "to": null, "reverse": false }
+          ],
+          "statements": [
+            {
+              "text": "The left coronary artery arises from the aorta above the left cusp of the aortic valve and feeds the left side of the heart muscle.",
+              "source": { "type": "atlas", "article": "Left coronary artery", "url": "https://en.wikipedia.org/wiki/Left_coronary_artery" }
+            },
+            {
+              "text": "The right coronary artery starts above the right cusp of the aortic valve and runs down the right coronary sulcus.",
+              "source": { "type": "atlas", "article": "Right coronary artery", "url": "https://en.wikipedia.org/wiki/Right_coronary_artery" }
+            }
+          ],
+          "seconds": 8
+        },
+        {
+          "view": { "look_at": ["coronary_sinus", "great_cardiac_vein", "middle_cardiac_vein"], "side": null },
+          "actions": [
+            { "do": "untint", "structures": ["left_coronary_artery", "right_coronary_artery", "anterior_interventricular_artery", "circumflex_artery_of_heart"] },
+            { "do": "tint", "structures": ["coronary_sinus", "great_cardiac_vein", "middle_cardiac_vein"], "role": "oxygen_poor" },
+            { "do": "label", "structures": ["coronary_sinus", "great_cardiac_vein", "middle_cardiac_vein"] },
+            { "do": "pulse", "from": { "piece": "coronary_sinus.0", "at": 0 }, "to": null, "reverse": true }
+          ],
+          "statements": [
+            {
+              "text": "The coronary sinus returns blood from the heart muscle. The great and middle cardiac veins drain into it.",
+              "source": { "type": "atlas", "article": "Coronary sinus", "url": "https://en.wikipedia.org/wiki/Coronary_sinus" }
+            }
+          ],
+          "seconds": 8
+        },
+        {
+          "view": null,
+          "actions": [
+            { "do": "unlabel", "structures": ["great_cardiac_vein", "middle_cardiac_vein"] },
+            { "do": "tint", "structures": ["right_atrium"], "role": "oxygen_poor" },
+            { "do": "label", "structures": ["right_atrium"] },
+            { "do": "note", "text": "into the right atrium", "at": { "piece": "coronary_sinus.0", "at": 0.002 }, "structure": null },
+            { "do": "pulse", "from": { "piece": "coronary_sinus.0", "at": 0 }, "to": null, "reverse": true }
+          ],
+          "statements": [
+            {
+              "text": "It delivers this less-oxygenated blood to the right atrium, as the superior and inferior venae cavae do.",
+              "source": { "type": "atlas", "article": "Coronary sinus", "url": "https://en.wikipedia.org/wiki/Coronary_sinus" }
+            }
+          ],
+          "seconds": 8
         }
       ]
     },

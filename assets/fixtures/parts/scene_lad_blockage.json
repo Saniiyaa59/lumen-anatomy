@@ -1,0 +1,44 @@
+{
+  "id": "scene-lad-blockage",
+  "kind": "scene",
+  "title": "A blockage in the anterior interventricular artery",
+  "view": { "look_at": ["left_coronary_artery", "anterior_interventricular_artery"], "side": "anterior" },
+  "hide": ["pulmonary_trunk"],
+  "statements": [],
+  "beats": [
+    {
+      "view": null,
+      "actions": [
+        { "do": "tint", "structures": ["left_coronary_artery"], "role": "focus" },
+        { "do": "label", "structures": ["left_coronary_artery"] }
+      ],
+      "statements": [
+        {
+          "text": "The left coronary artery is the first of the two coronary arteries.",
+          "source": { "type": "atlas", "article": "Left coronary artery", "url": "https://en.wikipedia.org/wiki/Left_coronary_artery" }
+        }
+      ],
+      "seconds": 5
+    },
+    {
+      "view": null,
+      "actions": [
+        { "do": "pulse", "from": { "piece": "left_coronary_artery.0", "at": 0.001 }, "to": null }
+      ],
+      "statements": [],
+      "seconds": 4
+    },
+    {
+      "view": { "look_at": ["anterior_interventricular_artery"], "side": null },
+      "actions": [
+        { "do": "untint", "structures": ["left_coronary_artery"] },
+        { "do": "tint", "structures": ["anterior_interventricular_artery"], "role": "focus" },
+        { "do": "tint", "structures": ["circumflex_artery_of_heart"], "role": "compare" },
+        { "do": "fade", "structures": ["right_ventricle"], "opacity": 0.4 },
+        { "do": "block", "at": { "piece": "anterior_interventricular_artery.0", "at": 0.02 } }
+      ],
+      "statements": [],
+      "seconds": 6
+    }
+  ]
+}

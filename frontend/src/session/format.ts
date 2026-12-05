@@ -142,9 +142,69 @@ export interface MultipleChoice extends PartBase {
   options: Option[];
 }
 
-export type Part = Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice;
+/**
+ * How a tint marks a structure: what the beat is about, something set against it, or
+ * the blood it carries (oxygen-poor blue, oxygen-rich red, as in the atlas).
+ */
+export const TINT_ROLES = ["focus", "compare", "oxygen_poor", "oxygen_rich"] as const;
+export type TintRole = (typeof TINT_ROLES)[number];
 
-export const PART_KINDS = ["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice"] as const satisfies readonly Part["kind"][];
+/**
+ * One thing a scene's beat does on the model. Tints, fades and labels last until a
+ * later beat changes them; a pulse or a blockage runs only during its own beat.
+ */
+export type SceneAction =
+  | { do: "tint"; structures: string[]; role: TintRole }
+  | { do: "untint"; structures: string[] }
+  /** 0 hides, 1 shows fully again; ids may be groups. */
+  | { do: "fade"; structures: string[]; opacity: number }
+  | { do: "label"; structures: string[] }
+  | { do: "unlabel"; structures: string[] }
+  /** Until `unghost`, everything the beats are not acting on is drawn see-through at this opacity. */
+  | { do: "ghost"; opacity: number }
+  | { do: "unghost" }
+  /** A short caption for this beat, pinned to a place on a vessel or to a structure (exactly one). */
+  | { do: "note"; text: string; at?: Place | null; structure?: string | null }
+  /**
+   * With no end, the pulse spreads into every branch beyond the start. With `reverse`
+   * it runs back toward the start instead: blood in a vein flows toward its trunk.
+   */
+  | { do: "pulse"; from: Place; to: Place | null; reverse?: boolean }
+  /** Everything beyond the blockage greys out. */
+  | { do: "block"; at: Place };
+
+export const SCENE_ACTIONS = ["tint", "untint", "fade", "label", "unlabel", "ghost", "unghost", "note", "pulse", "block"] as const satisfies readonly SceneAction["do"][];
+
+/** One step of a scene: the camera moves (or stays), the actions run, and the statements show. */
+export interface Beat {
+  view: View | null;
+  actions: SceneAction[];
+  statements: Statement[];
+  /** How long the beat plays before the next one, when the scene plays on its own. */
+  seconds: number;
+}
+
+/** Limits on a scene, as in backend/app/session_schemas.py. */
+export const MIN_BEATS = 2;
+export const MAX_BEATS = 8;
+export const MAX_ACTIONS = 6;
+export const MAX_BEAT_STATEMENTS = 3;
+export const MIN_BEAT_SECONDS = 1;
+export const MAX_BEAT_SECONDS = 20;
+export const MAX_SCENE_SECONDS = 90;
+export const MIN_GHOST = 0.05;
+export const MAX_GHOST = 0.6;
+export const MAX_NOTE_CHARS = 32;
+
+/** A short animation in beats. `view` and `hide` are how it opens; `statements` are read before the first beat. */
+export interface Scene extends PartBase {
+  kind: "scene";
+  beats: Beat[];
+}
+
+export type Part = Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice | Scene;
+
+export const PART_KINDS = ["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene"] as const satisfies readonly Part["kind"][];
 
 /** A multiple-choice question has two to five options. */
 export const MIN_OPTIONS = 2;
@@ -430,16 +490,9 @@ class Check {
         this.structures(fields, "highlight", path);
         if (statements.length === 0) this.fail(`${path}.statements`, "a demonstration needs at least one statement");
         break;
-      case "pulse": {
-        const from = this.place(fields.from, `${path}.from`);
-        const to = fields.to === null ? null : this.place(fields.to, `${path}.to`);
-        if (from && to) {
-          const beyond = centerlines.beyond(from.piece, from.at);
-          const reached = beyond.some((stretch) => stretch.pieceId === to.piece && to.at >= stretch.from - EPSILON);
-          if (!reached) this.fail(`${path}.to`, "is not further along the vessel than the start, so a pulse can't run there");
-        }
+      case "pulse":
+        this.pulse(fields, path);
         break;
-      }
       case "damage_slider": {
         const track = this.region(fields.track, `${path}.track`);
         const start = this.number(fields, "start_at", path);
@@ -462,6 +515,9 @@ class Check {
       case "multiple_choice":
         this.multipleChoice(fields, path);
         break;
+      case "scene":
+        this.scene(fields, path);
+        break;
       default:
         this.fail(`${path}.kind`, `must be one of ${PART_KINDS.join(", ")}`);
     }
@@ -474,6 +530,103 @@ class Check {
     this.texts(fields, "solid", path);
     this.texts(fields, "shaky", path);
     this.list(fields, "sources", path).forEach((item, i) => this.source(item, `${path}.sources[${i}]`));
+  }
+
+  /** A pulse's `from` and `to`, with the end further along the vessel than the start. */
+  private pulse(fields: Fields, path: string): void {
+    const from = this.place(fields.from, `${path}.from`);
+    const to = fields.to === null ? null : this.place(fields.to, `${path}.to`);
+    if (from && to) {
+      const beyond = centerlines.beyond(from.piece, from.at);
+      const reached = beyond.some((stretch) => stretch.pieceId === to.piece && to.at >= stretch.from - EPSILON);
+      if (!reached) this.fail(`${path}.to`, "is not further along the vessel than the start, so a pulse can't run there");
+    }
+  }
+
+  private scene(fields: Fields, path: string): void {
+    const beats = this.list(fields, "beats", path);
+    if (Array.isArray(fields.beats) && (beats.length < MIN_BEATS || beats.length > MAX_BEATS)) {
+      this.fail(`${path}.beats`, `must have ${MIN_BEATS} to ${MAX_BEATS} beats`);
+    }
+    let total = 0;
+    beats.forEach((beat, i) => {
+      const beatPath = `${path}.beats[${i}]`;
+      const beatFields = this.object(beat, beatPath);
+      if (!beatFields) return;
+      if (beatFields.view !== null) this.view(beatFields.view, `${beatPath}.view`);
+      const actions = this.list(beatFields, "actions", beatPath);
+      if (actions.length > MAX_ACTIONS) this.fail(`${beatPath}.actions`, `may have at most ${MAX_ACTIONS} actions`);
+      actions.forEach((action, j) => this.sceneAction(action, `${beatPath}.actions[${j}]`));
+      const blocks = actions.filter((action) => (action as Fields | null)?.do === "block").length;
+      if (blocks > 1) this.fail(`${beatPath}.actions`, `a beat may have one blockage, not ${blocks}`);
+      const statements = this.list(beatFields, "statements", beatPath);
+      if (statements.length > MAX_BEAT_STATEMENTS) this.fail(`${beatPath}.statements`, `may have at most ${MAX_BEAT_STATEMENTS} statements`);
+      statements.forEach((statement, j) => this.statement(statement, `${beatPath}.statements[${j}]`));
+      if (beatFields.view === null && actions.length === 0 && statements.length === 0) {
+        this.fail(beatPath, "a beat must move the camera, do something or say something");
+      }
+      const seconds = this.number(beatFields, "seconds", beatPath);
+      if (seconds !== null) {
+        if (seconds < MIN_BEAT_SECONDS || seconds > MAX_BEAT_SECONDS) {
+          this.fail(`${beatPath}.seconds`, `must be ${MIN_BEAT_SECONDS} to ${MAX_BEAT_SECONDS}`);
+        }
+        total += seconds;
+      }
+    });
+    if (total > MAX_SCENE_SECONDS) this.fail(`${path}.beats`, `last ${total} s; a scene may last at most ${MAX_SCENE_SECONDS} s`);
+  }
+
+  private sceneAction(value: unknown, path: string): void {
+    const fields = this.object(value, path);
+    if (!fields) return;
+    const named = (groups: boolean) => {
+      if (groups) this.structuresOrGroups(fields, "structures", path);
+      else this.structures(fields, "structures", path);
+      if (listed(fields, "structures") === 0 && Array.isArray(fields.structures)) this.fail(`${path}.structures`, "must name at least one structure");
+    };
+    switch (fields.do) {
+      case "tint":
+        named(false);
+        if (!TINT_ROLES.includes(fields.role as TintRole)) this.fail(`${path}.role`, `must be one of ${TINT_ROLES.join(", ")}`);
+        break;
+      case "untint":
+      case "label":
+      case "unlabel":
+        named(false);
+        break;
+      case "fade": {
+        named(true);
+        const opacity = this.number(fields, "opacity", path);
+        if (opacity !== null && (opacity < 0 || opacity > 1)) this.fail(`${path}.opacity`, "must be 0 to 1");
+        break;
+      }
+      case "ghost": {
+        const opacity = this.number(fields, "opacity", path);
+        if (opacity !== null && (opacity < MIN_GHOST || opacity > MAX_GHOST)) this.fail(`${path}.opacity`, `must be ${MIN_GHOST} to ${MAX_GHOST}`);
+        break;
+      }
+      case "unghost":
+        break;
+      case "note": {
+        const text = this.text(fields, "text", path);
+        if (text !== null && text.length > MAX_NOTE_CHARS) this.fail(`${path}.text`, `must be at most ${MAX_NOTE_CHARS} characters`);
+        const pinnedAt = fields.at !== undefined && fields.at !== null;
+        const pinnedOn = fields.structure !== undefined && fields.structure !== null;
+        if (pinnedAt === pinnedOn) this.fail(path, "must be pinned to `at` (a place on a vessel) or to `structure`, exactly one of them");
+        else if (pinnedAt) this.place(fields.at, `${path}.at`);
+        else if (typeof fields.structure !== "string" || !getStructure(fields.structure)) this.fail(`${path}.structure`, `"${String(fields.structure)}" is not a structure in this region`);
+        break;
+      }
+      case "pulse":
+        this.pulse(fields, path);
+        if (fields.reverse !== undefined && typeof fields.reverse !== "boolean") this.fail(`${path}.reverse`, "must be true or false");
+        break;
+      case "block":
+        this.place(fields.at, `${path}.at`);
+        break;
+      default:
+        this.fail(`${path}.do`, `must be one of ${SCENE_ACTIONS.join(", ")}`);
+    }
   }
 
   private multipleChoice(fields: Fields, path: string): void {

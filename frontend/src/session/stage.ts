@@ -1,11 +1,12 @@
 import { centerlines, type Stretch } from "../centerlines.ts";
-import { CORRECT_COLOR, DAMAGE_COLOR, LOST_COLOR, PULSE_COLOR, WRONG_COLOR } from "../viewer/colors.ts";
+import { COMPARE_COLOR, CORRECT_COLOR, DAMAGE_COLOR, LOST_COLOR, OXYGEN_POOR_GLOW, OXYGEN_RICH_GLOW, PULSE_COLOR, PULSE_POOR_COLOR, PULSE_RICH_COLOR, WRONG_COLOR } from "../viewer/colors.ts";
 import type { SceneController } from "../viewer/controller.ts";
 import type { VisibilityStore } from "../visibility/store.ts";
 import { getStructure, structuresUnder } from "../registry.ts";
-import type { Region } from "./format.ts";
-import { currentPart, type PlayerStore } from "./player.ts";
+import type { Place, Region, TintRole, View } from "./format.ts";
+import { currentBeat, currentPart, type PlayerStore } from "./player.ts";
 import { pulseRoute, pulseStretches, type PulseRoute } from "./pulse.ts";
+import { walkScene, type BeatState } from "./scene.ts";
 
 /** Paint layers the stage owns. */
 const LAYERS = { lost: "session:lost", pulse: "session:pulse", answer: "session:answer", miss: "session:miss", damage: "session:damage" } as const;
@@ -25,6 +26,31 @@ const asStretch = (region: Region): Stretch => ({ pieceId: region.piece, from: r
 
 /** The structures a part's `hide` list covers: each id is a structure, or a group standing for everything in it. */
 const hiddenBy = (ids: readonly string[]): string[] => ids.flatMap((id) => (getStructure(id) ? [id] : structuresUnder(id).map((structure) => structure.id)));
+
+interface RunningPulse {
+  route: PulseRoute;
+  head: number;
+  tail: number;
+  pause: number;
+  reverse: boolean;
+  color: number;
+  /** Each pulse paints its own layer, since a layer has one color. */
+  layer: string;
+}
+
+function startPulse(from: Place, to: Place | null, { reverse = false, color = PULSE_COLOR, index = 0 } = {}): RunningPulse {
+  const route = pulseRoute(centerlines, from, to);
+  const layer = index === 0 ? LAYERS.pulse : `${LAYERS.pulse}:${index}`;
+  return { route, head: 0, tail: Math.max(PULSE_TAIL_MIN, route.length * PULSE_TAIL_SHARE), pause: 0, reverse, color, layer };
+}
+
+/** A pulse's color: the blood's, when the scene tints the vessel it starts on as carrying it. */
+const PULSE_BY_ROLE: Partial<Record<TintRole, number>> = { oxygen_rich: PULSE_RICH_COLOR, oxygen_poor: PULSE_POOR_COLOR };
+
+/** The color of each tint role other than `focus`, which is the highlight. */
+const ROLE_COLORS: Record<Exclude<TintRole, "focus">, number> = { compare: COMPARE_COLOR, oxygen_poor: OXYGEN_POOR_GLOW, oxygen_rich: OXYGEN_RICH_GLOW };
+
+const sameView = (a: View | null, b: View) => a !== null && a.side === b.side && a.look_at.join() === b.look_at.join();
 
 /**
  * Shows the current part of a session on the 3D model.
@@ -46,7 +72,13 @@ export class Stage {
   private readonly unsubscribe: () => void;
   /** The part currently staged, to tell a new part from a change within one. */
   private stagedPart: string | null = null;
-  private pulse: { route: PulseRoute; head: number; tail: number; pause: number } | null = null;
+  /** Pulses running now: a pulse part's one, or every pulse of the scene's beat. */
+  private pulses: RunningPulse[] = [];
+  /** What each beat of the scene on screen shows, worked out when the scene opens. */
+  private sceneStates: BeatState[] = [];
+  /** The beat staged, to tell a new beat from a change within one; and where the camera was sent for it. */
+  private stagedBeat: number | null = null;
+  private stagedView: View | null = null;
 
   constructor(controller: SceneController, player: PlayerStore, visibility: VisibilityStore) {
     this.controller = controller;
@@ -69,7 +101,8 @@ export class Stage {
   /** Aim the camera again at what the part on screen is showing. Does nothing outside a part. */
   reframe(): void {
     const part = currentPart(this.player.getState());
-    if (part) this.controller.frame(part.view.look_at, part.view.side);
+    const view = part?.kind === "scene" ? (this.stagedView ?? part.view) : part?.view;
+    if (view) this.controller.frame(view.look_at, view.side);
   }
 
   /** Bring the model in line with the player's state. */
@@ -84,17 +117,18 @@ export class Stage {
         // The summary, or the session was closed: put the heart back as it starts.
         this.visibility.showAll();
         this.controller.resetView();
+      } else if (part.kind === "scene") {
+        this.sceneStates = walkScene(part);
       } else {
         // Hide first: what is hidden decides which side the structures can be seen from.
         this.visibility.setHidden(hiddenBy(part.hide));
         this.controller.setHighlighted(part.kind === "demonstration" || part.kind === "multiple_choice" ? part.highlight : []);
         this.controller.frame(part.view.look_at, part.view.side);
-        if (part.kind === "pulse") {
-          const route = pulseRoute(centerlines, part.from, part.to);
-          this.pulse = { route, head: 0, tail: Math.max(PULSE_TAIL_MIN, route.length * PULSE_TAIL_SHARE), pause: 0 };
-        }
+        if (part.kind === "pulse") this.pulses = [startPulse(part.from, part.to)];
       }
     }
+    const scene = currentBeat(state);
+    if (scene && scene.beat !== this.stagedBeat) this.stageBeat(scene.beat);
     if (part?.kind === "damage_slider") {
       const at = this.player.damageAt() ?? part.start_at;
       this.controller.paint(centerlines.beyond(part.track.piece, at), LOST_COLOR, LAYERS.lost);
@@ -114,11 +148,58 @@ export class Stage {
     }
   };
 
+  /**
+   * Put one beat of a scene on the model: what is hidden, see-through, tinted and
+   * labelled, the camera (moved only when the beat's view differs from the one
+   * shown), and the beat's own pulses and blockage.
+   */
+  private stageBeat(beat: number): void {
+    const shows = this.sceneStates[beat];
+    if (!shows) return;
+    this.stagedBeat = beat;
+    // Hide first: what is hidden decides which side the structures can be seen from.
+    this.visibility.setHidden([...shows.hidden]);
+    this.controller.setSeeThrough(shows.seeThrough);
+    // A tint glows over the whole vessel, paint included, which would wash out the grey of
+    // what a blockage cuts off. So the blocked vessel goes untinted for the beat.
+    const blocked = shows.block ? centerlines.structureOf(shows.block.piece) : null;
+    const tinted = [...shows.tinted].filter(([id]) => id !== blocked);
+    this.controller.setHighlighted(tinted.filter(([, role]) => role === "focus").map(([id]) => id));
+    this.controller.setTints(new Map(tinted.flatMap(([id, role]) => (role === "focus" ? [] : [[id, ROLE_COLORS[role]] as const]))));
+    this.controller.setLabelled(shows.labelled);
+    this.controller.setNotes(shows.notes);
+    if (!sameView(this.stagedView, shows.view)) {
+      this.stagedView = shows.view;
+      this.controller.frame(shows.view.look_at, shows.view.side);
+    }
+    this.clearPulses();
+    this.pulses = shows.pulses.map((pulse, index) => {
+      const role = shows.tinted.get(centerlines.structureOf(pulse.from.piece) ?? "");
+      return startPulse(pulse.from, pulse.to, { reverse: pulse.reverse, color: (role && PULSE_BY_ROLE[role]) ?? PULSE_COLOR, index });
+    });
+    const block = shows.block;
+    this.controller.paint(block ? centerlines.beyond(block.piece, block.at) : [], LOST_COLOR, LAYERS.lost);
+    this.controller.paint(block ? [centerlines.stretch(block.piece, block.at - DAMAGE_HALF, block.at + DAMAGE_HALF)] : [], DAMAGE_COLOR, LAYERS.damage);
+  }
+
+  /** Stop the running pulses and wipe their paint. */
+  private clearPulses(): void {
+    this.pulses.forEach((pulse) => this.controller.clearPaint(pulse.layer));
+    this.pulses = [];
+  }
+
   /** Remove the paint, tint and animation of the part that was showing. */
   private clearMarks(): void {
-    this.pulse = null;
+    this.clearPulses();
+    this.sceneStates = [];
+    this.stagedBeat = null;
+    this.stagedView = null;
     Object.values(LAYERS).forEach((layer) => this.controller.clearPaint(layer));
     this.controller.setHighlighted([]);
+    this.controller.setTints(new Map());
+    this.controller.setLabelled([]);
+    this.controller.setNotes([]);
+    this.controller.setSeeThrough(new Map());
   }
 
   /** Clicks a part needs: an answer to a case, or a new place for the damage point. */
@@ -132,17 +213,18 @@ export class Stage {
     return false;
   };
 
-  /** Move the pulse along its route. */
+  /** Move each pulse along its route and paint it, in its own color. */
   private readonly onFrame = (deltaSeconds: number) => {
-    const pulse = this.pulse;
-    if (!pulse || pulse.route.length === 0) return;
-    if (pulse.pause > 0) {
-      pulse.pause -= deltaSeconds;
-      if (pulse.pause <= 0) pulse.head = 0;
-      return;
+    for (const pulse of this.pulses) {
+      if (pulse.route.length === 0) continue;
+      if (pulse.pause > 0) {
+        pulse.pause -= deltaSeconds;
+        if (pulse.pause <= 0) pulse.head = 0;
+        continue;
+      }
+      pulse.head += (pulse.route.length / PULSE_SECONDS) * deltaSeconds;
+      this.controller.paint(pulseStretches(pulse.route, pulse.head, pulse.tail, pulse.reverse), pulse.color, pulse.layer);
+      if (pulse.head > pulse.route.length + pulse.tail) pulse.pause = PULSE_PAUSE_SECONDS;
     }
-    pulse.head += (pulse.route.length / PULSE_SECONDS) * deltaSeconds;
-    this.controller.paint(pulseStretches(pulse.route, pulse.head, pulse.tail), PULSE_COLOR, LAYERS.pulse);
-    if (pulse.head > pulse.route.length + pulse.tail) pulse.pause = PULSE_PAUSE_SECONDS;
   };
 }

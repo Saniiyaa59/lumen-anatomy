@@ -58,9 +58,11 @@ export function pulseRoute(lines: Centerlines, from: Place, to: Place | null): P
 
 /**
  * The lit part of a route when the front of the pulse has travelled `head`
- * metres and the lit part is `tail` metres long.
+ * metres and the lit part is `tail` metres long. With `reverse` the pulse runs
+ * from the route's far ends back to its start: the same animation played backwards.
  */
-export function pulseStretches(route: PulseRoute, head: number, tail: number): Stretch[] {
+export function pulseStretches(route: PulseRoute, head: number, tail: number, reverse = false): Stretch[] {
+  if (reverse) head = route.length - head + tail;
   const lit: Stretch[] = [];
   for (const segment of route.segments) {
     const from = Math.max(segment.from, segment.from + (head - tail - segment.startsAt));

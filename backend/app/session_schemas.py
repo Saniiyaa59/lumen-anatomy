@@ -17,7 +17,7 @@ SESSION_FORMAT = "lumen.session/0.1"
 
 Text = Annotated[str, Field(min_length=1)]
 Link = Annotated[str, Field(pattern=r"^https?://")]
-PartKind = Literal["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice"]
+PartKind = Literal["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene"]
 
 
 class _Model(BaseModel):
@@ -217,7 +217,142 @@ class MultipleChoice(_Part):
         return self
 
 
-Part = Annotated[Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice, Field(discriminator="kind")]
+# A scene: a short animation in beats. Each beat may move the camera, then does a few
+# things on the model while its statements show. Tints, fades and labels last until a
+# later beat changes them; a pulse or a blockage runs only during its own beat.
+# The beats are built from these actions, so every one can be checked (app/scene.py).
+
+MIN_BEATS = 2
+MAX_BEATS = 8
+MAX_ACTIONS = 6  # in one beat
+MAX_BEAT_STATEMENTS = 3
+MIN_BEAT_SECONDS = 1.0
+MAX_BEAT_SECONDS = 20.0
+MAX_SCENE_SECONDS = 90.0
+# focus: what the beat is about; compare: something set against it;
+# oxygen_poor and oxygen_rich: the blood a vessel or chamber carries, blue and red as in the atlas.
+TintRole = Literal["focus", "compare", "oxygen_poor", "oxygen_rich"]
+MIN_GHOST = 0.05
+MAX_GHOST = 0.6
+MAX_NOTE_CHARS = 32  # a note names a place or a direction ("from upper body"); facts go in sourced statements
+
+
+class Tint(_Model):
+    do: Literal["tint"]
+    structures: list[Text] = Field(min_length=1)
+    role: TintRole
+
+
+class Untint(_Model):
+    do: Literal["untint"]
+    structures: list[Text] = Field(min_length=1)
+
+
+class Fade(_Model):
+    """Make structures see-through: 0 hides them, 1 shows them fully again. Group ids stand for everything in the group."""
+
+    do: Literal["fade"]
+    structures: list[Text] = Field(min_length=1)
+    opacity: float = Field(ge=0, le=1)
+
+
+class Label(_Model):
+    do: Literal["label"]
+    structures: list[Text] = Field(min_length=1)
+
+
+class Unlabel(_Model):
+    do: Literal["unlabel"]
+    structures: list[Text] = Field(min_length=1)
+
+
+class Ghost(_Model):
+    """Make everything the beats are not acting on see-through, at this opacity, until `unghost`.
+
+    Kept solid in each beat: what is tinted, labelled or noted, and the vessels it pulses
+    or blocks. A structure given its own opacity with `fade` keeps that opacity.
+    """
+
+    do: Literal["ghost"]
+    opacity: float = Field(ge=MIN_GHOST, le=MAX_GHOST)
+
+
+class Unghost(_Model):
+    do: Literal["unghost"]
+
+
+class Note(_Model):
+    """A short caption on the model during this beat, at a place on a vessel or on a structure."""
+
+    do: Literal["note"]
+    text: Annotated[str, Field(min_length=1, max_length=MAX_NOTE_CHARS)]
+    at: Place | None = None
+    structure: Text | None = None
+
+    @model_validator(mode="after")
+    def pinned_once(self) -> "Note":
+        if (self.at is None) == (self.structure is None):
+            raise ValueError("a note is pinned to `at` (a place on a vessel) or to `structure`, exactly one of them")
+        return self
+
+
+class PulseAction(_Model):
+    """A pulse along a vessel during this beat: from `from` to `to`, or into every branch beyond `from` when `to` is null.
+
+    With `reverse` it runs the other way, back toward `from`: gathering in from every
+    branch when `to` is null. Centre lines run from a vessel's trunk to its branches,
+    so in a vein, where blood flows toward the trunk, the flow is a reversed pulse.
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    do: Literal["pulse"]
+    start: Place = Field(alias="from")
+    to: Place | None
+    reverse: bool = False
+
+
+class Block(_Model):
+    """A blockage at a place during this beat: everything beyond it greys out."""
+
+    do: Literal["block"]
+    at: Place
+
+
+Action = Annotated[Tint | Untint | Fade | Label | Unlabel | Ghost | Unghost | Note | PulseAction | Block, Field(discriminator="do")]
+
+
+class Beat(_Model):
+    view: View | None  # where the camera moves at the start of the beat; null keeps it where it is
+    actions: list[Action] = Field(max_length=MAX_ACTIONS)
+    statements: list[Statement] = Field(max_length=MAX_BEAT_STATEMENTS)
+    seconds: float = Field(ge=MIN_BEAT_SECONDS, le=MAX_BEAT_SECONDS)  # how long it plays before the next, when playing on its own
+
+    @model_validator(mode="after")
+    def does_something(self) -> "Beat":
+        if self.view is None and not self.actions and not self.statements:
+            raise ValueError("a beat must move the camera, do something or say something")
+        blocks = sum(1 for action in self.actions if isinstance(action, Block))
+        if blocks > 1:
+            raise ValueError(f"a beat may have one blockage, not {blocks}")
+        return self
+
+
+class Scene(_Part):
+    """A short animation in beats. `view` and `hide` are how it opens; `statements` are read before the first beat."""
+
+    kind: Literal["scene"]
+    beats: list[Beat] = Field(min_length=MIN_BEATS, max_length=MAX_BEATS)
+
+    @model_validator(mode="after")
+    def short_enough(self) -> "Scene":
+        total = sum(beat.seconds for beat in self.beats)
+        if total > MAX_SCENE_SECONDS:
+            raise ValueError(f"the beats last {total:g} s; a scene may last at most {MAX_SCENE_SECONDS:g} s")
+        return self
+
+
+Part = Annotated[Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice | Scene, Field(discriminator="kind")]
 
 
 class PlanItem(_Model):

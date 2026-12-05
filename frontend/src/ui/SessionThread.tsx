@@ -3,10 +3,10 @@ import { Fragment, useEffect, useRef, useState, type ChangeEvent, type FormEvent
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { getTutorSource, type Working } from "../api.ts";
 import { selectionStore } from "../selection/store.ts";
-import { atlasTitle, parseSession, type ClickCase, type DamageSlider, type MultipleChoice, type Part, type Source, type Statement } from "../session/format.ts";
+import { atlasTitle, parseSession, type ClickCase, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
 import { inTarget } from "../session/grade.ts";
 import { liveSessions } from "../session/live.ts";
-import { currentPart, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
+import { currentBeat, currentPart, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
 
 const KIND_NAMES: Record<Part["kind"], string> = {
   demonstration: "Demonstration",
@@ -14,6 +14,7 @@ const KIND_NAMES: Record<Part["kind"], string> = {
   damage_slider: "Try it",
   click_case: "Case",
   multiple_choice: "Question",
+  scene: "Animation",
 };
 
 /** Parts the student answers, whose result shows in the thread and the summary. */
@@ -97,6 +98,68 @@ function SliderControls({ part, at }: { part: DamageSlider; at: number }) {
       </label>
       <p className="thread-hint">Drag the slider, or click the artery, to move the blockage. Grey shows what it cuts off.</p>
       {zone && <StatementView statement={zone.statement} className="statement statement-live" />}
+    </div>
+  );
+}
+
+/**
+ * A scene's beats: the reading so far, where it is, and Back, Pause or Play, Next.
+ * It plays on its own, each beat for its own number of seconds, until the last beat
+ * or until the student pauses it. Stepping by hand pauses it.
+ */
+function SceneControls({ part, state }: { part: Scene; state: PlayerState }) {
+  const current = currentBeat(state);
+  const beat = current?.beat ?? 0;
+  const paused = current?.paused ?? true;
+  const last = part.beats.length - 1;
+  useEffect(() => {
+    if (paused || beat >= last) return;
+    const timer = window.setTimeout(() => playerStore.setBeat(beat + 1), part.beats[beat].seconds * 1000);
+    return () => window.clearTimeout(timer);
+  }, [part, beat, paused, last]);
+  const step = (to: number) => {
+    playerStore.setPaused(true);
+    playerStore.setBeat(to);
+  };
+  // What the beats so far have said, so a beat that moves on doesn't take the reading with it.
+  const said = part.beats.slice(0, beat + 1).flatMap((shown, index) => shown.statements.map((statement) => ({ statement, index })));
+  return (
+    <div className="thread-task">
+      <div className="scene-controls">
+        <button type="button" onClick={() => step(beat - 1)} disabled={beat === 0} aria-label="Previous step">
+          ‹
+        </button>
+        {beat === last ? (
+          <button type="button" onClick={() => playerStore.replay()}>
+            Replay
+          </button>
+        ) : (
+          <button type="button" onClick={() => playerStore.setPaused(!paused)}>
+            {paused ? "Play" : "Pause"}
+          </button>
+        )}
+        <button type="button" onClick={() => step(beat + 1)} disabled={beat === last} aria-label="Next step">
+          ›
+        </button>
+        <span className="scene-dots" aria-label={`Step ${beat + 1} of ${part.beats.length}`}>
+          {part.beats.map((_, index) => (
+            <button
+              type="button"
+              key={index}
+              className="scene-dot"
+              data-state={index === beat ? "current" : index < beat ? "seen" : "ahead"}
+              aria-label={`Go to step ${index + 1}`}
+              onClick={() => step(index)}
+            />
+          ))}
+        </span>
+      </div>
+      {said.map(({ statement, index }, i) => (
+        <StatementView statement={statement} key={i} className={index === beat ? "statement statement-live" : "statement"} />
+      ))}
+      <p className="thread-hint">
+        Step {beat + 1} of {part.beats.length}. {beat === last ? "That's the end of the animation." : paused ? "Paused." : "Playing on its own; step through by hand to pause."}
+      </p>
     </div>
   );
 }
@@ -234,6 +297,7 @@ function PartCard({ part, step, state }: { part: Part; step: number; state: Play
       {part.statements.map((statement, i) => (
         <StatementView statement={statement} key={i} />
       ))}
+      {part.kind === "scene" && <SceneControls part={part} state={state} />}
       {part.kind === "click_case" && <CaseControls part={part} outcome={state.outcomes[part.id]} />}
       {part.kind === "multiple_choice" && <ChoiceControls part={part} outcome={state.outcomes[part.id]} />}
     </article>

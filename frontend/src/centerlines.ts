@@ -157,6 +157,21 @@ export class Centerlines {
     return best && { pieceIndex: best.pieceIndex, along: best.along, offset: best.offset };
   }
 
+  /** The point on a piece's centre line at a distance along it, in the model's frame; null for an unknown piece. */
+  pointAt(pieceId: string, along: number): Point | null {
+    const entry = this.byId.get(pieceId);
+    if (!entry) return null;
+    const { points } = entry.piece;
+    const { cumulative } = entry;
+    const at = Math.max(0, Math.min(cumulative[cumulative.length - 1], along));
+    let i = 0;
+    while (i + 2 < cumulative.length && cumulative[i + 1] < at) i++;
+    const span = cumulative[i + 1] - cumulative[i];
+    const t = span > 0 ? (at - cumulative[i]) / span : 0;
+    const [a, b] = [points[i], points[i + 1] ?? points[i]];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  }
+
   /** Turn a point on a vessel's surface into a place on that vessel. */
   locate(structureId: string, point: Point): VesselPosition | null {
     const found = this.nearest(structureId, point);

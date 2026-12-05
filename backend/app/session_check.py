@@ -13,15 +13,22 @@ Each problem is a sentence starting with the path to the field, as on the fronte
 from app import measure
 from app.articles import Articles
 from app.region import Region
+from app.scene import walk as walk_scene
 from app.session_schemas import (
     ClickCase,
     DamageSlider,
     Demonstration,
     MultipleChoice,
     Part,
+    Block,
+    Fade,
+    Ghost,
+    Note,
     Place,
     Pulse,
+    PulseAction,
     RecordedSession,
+    Scene,
     Source,
     Statement,
 )
@@ -82,6 +89,45 @@ class _Check:
     def statement(self, statement: Statement, path: str) -> None:
         self.source(statement.source, f"{path}.source")
 
+    def pulse(self, start: Place, to: Place | None, path: str) -> None:
+        """A pulse's start and end exist, and the end is further along the vessel than the start."""
+        starts = self.place(start, f"{path}.from")
+        ends = to is None or self.place(to, f"{path}.to")
+        if starts and ends and to is not None:
+            try:
+                measure.route(self.region, start.piece, start.at, to.piece, to.at)
+            except ValueError:
+                self.fail(f"{path}.to", "is not further along the vessel than the start, so a pulse can't run there")
+
+    def scene(self, part: Scene, path: str) -> None:
+        before = len(self.problems)
+        for index, beat in enumerate(part.beats):
+            beat_path = f"{path}.beats[{index}]"
+            if beat.view is not None:
+                self.structures(beat.view.look_at, f"{beat_path}.view.look_at")
+            for number, action in enumerate(beat.actions):
+                action_path = f"{beat_path}.actions[{number}]"
+                if isinstance(action, PulseAction):
+                    self.pulse(action.start, action.to, action_path)
+                elif isinstance(action, Block):
+                    self.place(action.at, f"{action_path}.at")
+                elif isinstance(action, Fade):
+                    self.structures_or_groups(action.structures, f"{action_path}.structures")
+                elif isinstance(action, Note):
+                    if action.at is not None:
+                        self.place(action.at, f"{action_path}.at")
+                    elif action.structure not in self.region.structures:
+                        self.fail(f"{action_path}.structure", f'"{action.structure}" is not a structure in this region')
+                elif isinstance(action, Ghost) or action.do == "unghost":
+                    pass
+                else:
+                    self.structures(action.structures, f"{action_path}.structures")
+            for number, statement in enumerate(beat.statements):
+                self.statement(statement, f"{beat_path}.statements[{number}]")
+        # What each beat shows only means something once everything it names exists.
+        if len(self.problems) == before:
+            self.problems += walk_scene(part, self.region, path)[1]
+
     def part(self, part: Part, path: str) -> None:
         self.structures(part.view.look_at, f"{path}.view.look_at")
         self.structures_or_groups(part.hide, f"{path}.hide")
@@ -91,13 +137,7 @@ class _Check:
         if isinstance(part, Demonstration):
             self.structures(part.highlight, f"{path}.highlight")
         elif isinstance(part, Pulse):
-            starts = self.place(part.start, f"{path}.from")
-            ends = part.to is None or self.place(part.to, f"{path}.to")
-            if starts and ends and part.to is not None:
-                try:
-                    measure.route(self.region, part.start.piece, part.start.at, part.to.piece, part.to.at)
-                except ValueError:
-                    self.fail(f"{path}.to", "is not further along the vessel than the start, so a pulse can't run there")
+            self.pulse(part.start, part.to, path)
         elif isinstance(part, DamageSlider):
             self.stretch(part.track, f"{path}.track")
             for index, zone in enumerate(part.zones):
@@ -117,6 +157,8 @@ class _Check:
             self.structures(part.highlight, f"{path}.highlight")
             for index, option in enumerate(part.options):
                 self.statement(option.feedback, f"{path}.options[{index}].feedback")
+        elif isinstance(part, Scene):
+            self.scene(part, path)
 
 
 def check_part(part: Part, region: Region, articles: Articles | None = None) -> list[str]:

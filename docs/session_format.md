@@ -46,7 +46,7 @@ Every part has these fields:
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique within the session |
-| `kind` | `demonstration`, `pulse`, `damage_slider`, `click_case` or `multiple_choice` |
+| `kind` | `demonstration`, `pulse`, `damage_slider`, `click_case`, `multiple_choice` or `scene` |
 | `title` | Shown above the part |
 | `view` | A View |
 | `hide` | What is hidden for this part, such as what is in the way. Each entry is a structure id, or a group id to hide everything in that group (`cardiac_veins`) |
@@ -61,6 +61,7 @@ Each kind adds its own:
 | `damage_slider` | `track`: Region; `start_at`: distance; `zones`: list of `{regions, statement}` | The student drags a damage point along `track`. Everything beyond it greys out. A zone's statement shows while the point is inside that zone |
 | `click_case` | `story`, `question`, `answer`, `feedback` | The student reads the story and clicks where the problem is |
 | `multiple_choice` | `highlight`: structure ids (may be empty); `story`: text or `null`; `question`; `options`: 2 to 5 of `{text, correct, feedback}` | The student picks one answer and reads its feedback |
+| `scene` | `beats`: 2 to 8 Beats | A short animation, played beat by beat: on its own, each beat for its `seconds`, or stepped through by hand. Not yet built by the agent |
 
 For a `click_case`:
 
@@ -75,6 +76,30 @@ For a `multiple_choice`:
 - After two wrong picks, or once a wrong pick leaves only one option, the browser shows the answer. The backend counts the same way, so it can decide what comes next straight away.
 - With `highlight`, the question is about what is marked ("Which artery is highlighted?"). This is how the student is asked to name a structure, so the viewer hides names on the model, labels and hover alike, until they have answered, as it does during a case. Without `highlight` the question is about something the model can't show, and the view is only a backdrop; its `side` may be `null`.
 - `story`, like a case's, is an invented patient and has no source.
+
+For a `scene`:
+
+- `view` and `hide` are how it opens, and `statements` are read before the first beat.
+- Each Beat is `{view, actions, statements, seconds}`. `view` is a View the camera moves to at the start of the beat, or `null` to stay. `actions` are at most 6 Actions. `statements` are at most 3 Statements. `seconds` (1 to 20) is how long the beat plays before the next, when the scene plays on its own. A beat must move the camera, do something or say something. The beats together last at most 90 s.
+- Each Action has a `do` field:
+
+  | `do` | Fields | Lasts |
+  | --- | --- | --- |
+  | `tint` | `structures`; `role`: `focus` (what the beat is about), `compare` (something set against it), `oxygen_poor` (blue) or `oxygen_rich` (red), for the blood it carries | until `untint` |
+  | `untint` | `structures` | |
+  | `fade` | `structures` (group ids allowed); `opacity`: 0 hides, 1 shows fully again, between is see-through | until another `fade` |
+  | `label` | `structures` | until `unlabel` |
+  | `unlabel` | `structures` | |
+  | `ghost` | `opacity`: 0.05 to 0.6 | until `unghost` |
+  | `unghost` | | |
+  | `note` | `text`: at most 32 characters; `at`: Place, or `structure`: an id (exactly one, the other `null`) | this beat only |
+  | `pulse` | `from`: Place; `to`: Place or `null`; `reverse`: true to run back toward `from` (default false) | this beat only |
+  | `block` | `at`: Place. At most one in a beat | this beat only |
+
+- While `ghost` is on, every structure the beat is not acting on is drawn see-through at its opacity, and gets no name label. Kept solid: what is tinted, labelled or noted, and the vessels the beat's pulses run through or its blockage greys out. A structure given its own opacity with `fade` keeps it.
+- A note names a place or a direction ("from upper body"); the facts go in sourced statements.
+- Centre lines run from a vessel's trunk to its branches, so in a vein, where blood flows toward the trunk, a pulse that follows the blood is `reverse`. A pulse on a vessel tinted `oxygen_rich` or `oxygen_poor` takes a lighter shade of that color.
+- In a beat, fades happen first, so a beat can bring something back and tint it. Nothing may be tinted, labelled, pulsed or blocked while it is hidden, and a camera move must frame something that is not hidden. The backend checks this by playing the scene through (`backend/app/scene.py`).
 
 "Beyond" always means away from the trunk: the rest of the piece, and every branch that leaves after that point. In an artery this is what a blockage cuts off.
 
