@@ -19,7 +19,9 @@ tries again. After a few failures the part is given up on.
 """
 
 import logging
+import random
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, Sequence
@@ -35,7 +37,7 @@ from app.llm import LLM, LLMError, Usage
 from app.progress import Progress, describe_lookup
 from app.region import Region
 from app.session_check import check_part
-from app.session_schemas import ChoiceAnswer, ClickAnswer, ClickCase, CodeAnimation, DamageSlider, Demonstration, MultipleChoice, Part, PartKind, Pulse, Scope, Source, Statement, StudentAnswer
+from app.session_schemas import ChoiceAnswer, ClickAnswer, ClickCase, CodeAnimation, DamageSlider, Demonstration, MultipleChoice, Part, PartKind, Pulse, Scope, SessionLength, SessionMode, Source, Statement, StudentAnswer
 from app.trial import Trial, forbidden_names, try_animation
 
 # Shown in the terminal the backend runs in, next to uvicorn's own lines.
@@ -53,6 +55,43 @@ MAX_TEACHING_STATEMENTS = 6
 MAX_ANIMATIONS = 1  # code animations in one plan: each takes far longer to build than any other part
 # An answer to a question before planning that only says "something else": "Other", "Other (please say)", "None of these".
 _OTHER = re.compile(r"(others?|something else|none of (these|the above))(\s*[(:,.…-].*)?", re.IGNORECASE)
+MAX_NOTEBOOK = 30  # checked quotes kept per session for later work to reuse, newest kept
+
+# How many parts a plan may have, by the session's mode and length: (fewest, most).
+PLAN_SIZES: dict[tuple[str, str], tuple[int, int]] = {
+    ("teach", "short"): (2, 3),
+    ("teach", "standard"): (2, 5),
+    ("teach", "long"): (5, 7),
+    ("quiz", "short"): (4, 5),
+    ("quiz", "standard"): (6, 8),
+    ("quiz", "long"): (10, 12),
+    ("exam", "short"): (3, 4),
+    ("exam", "standard"): (5, 6),
+    ("exam", "long"): (8, 10),
+}
+MAX_PLAN = max(most for _, most in PLAN_SIZES.values())
+
+# A line of the planning task on which kinds of part to choose, by mode.
+KIND_ADVICE: dict[str, str] = {
+    "teach": "",
+    "quiz": "Make nearly all of them multiple_choice or click_case questions, on different points. ",
+    "exam": "Make them all multiple_choice or click_case questions, mostly built on a short patient story. ",
+}
+
+# What each mode means, for every task of the session (see Agent._background).
+MODE_NOTES: dict[str, str] = {
+    "teach": "",
+    "quiz": (
+        "This is a quiz session: the student wants to be tested, not taught. Nearly every part is a multiple_choice or click_case question; "
+        "at most one short demonstration, and only where a question needs something shown first. Each question tests a different point, "
+        "easier ones first. Keep statements to one per part, and feedback short."
+    ),
+    "exam": (
+        "This is exam practice: harder questions in the style of a written or practical exam, with no teaching parts. "
+        "Prefer clinical vignettes and questions that need two steps of reasoning (where is the lesion, so what else is affected), "
+        "with wrong answers a well-prepared student could still pick. Feedback explains the reasoning fully."
+    ),
+}
 CLICK_TOLERANCE = 0.002  # metres past the end of an answer region that still count
 # A length as a student would read it: "46 mm", "4.5 cm", "12 millimetres".
 _LENGTH = re.compile(r"\d\s*(mm|cm|millimet|centimet)", re.IGNORECASE)
@@ -170,11 +209,40 @@ class ChatAnswer:
 
 
 @dataclass
+class Checked:
+    """A quote the code has confirmed is in its source word for word, kept so later work can reuse it without looking it up again."""
+
+    source: Literal["atlas", "notes"]
+    quote: str
+    article: str | None = None  # atlas
+    page: int | None = None  # notes
+    said: str = ""  # the statement it backed, or what the planner meant it for
+
+    def same_as(self, other: "Checked") -> bool:
+        return (self.source, self.article, self.page, _squash(self.quote)) == (other.source, other.article, other.page, _squash(other.quote))
+
+    def as_evidence(self) -> str:
+        """How the agent is shown it: ready to copy into a statement's source."""
+        where = f'atlas, article "{self.article}"' if self.source == "atlas" else f"notes, page {self.page}"
+        backed = f" (used for: {self.said})" if self.said else ""
+        return f'- {where}: "{self.quote}"{backed}'
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "Checked":
+        return cls(**data)
+
+
+@dataclass
 class PlannedPart:
     part_id: str
     title: str
     kind: PartKind
     intent: str  # the agent's own note of what the part should teach
+    evidence: list[Checked] = field(default_factory=list)  # quotes the planner read and checked for this part
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "PlannedPart":
+        return cls(**{**data, "evidence": [Checked.from_json(e) for e in data.get("evidence", [])]})
 
 
 @dataclass
@@ -189,7 +257,13 @@ class Brief:
     scope: Scope | None = None
     plan: list[PlannedPart] = field(default_factory=list)
     built: list[Part] = field(default_factory=list)  # parts already handed to the student, in order
+    history: str = ""  # what earlier sessions showed about this student (app/learners.py), taken when the session started
+    notebook: list[Checked] = field(default_factory=list)  # quotes accepted in work handed in this session, oldest first, for later work to reuse
+    mode: SessionMode = "teach"  # how the session is run, chosen by the student (MODE_NOTES)
+    length: SessionLength = "standard"  # how many parts it has (PLAN_SIZES)
 
+    def plan_size(self) -> tuple[int, int]:
+        return PLAN_SIZES[(self.mode, self.length)]
 
 def _squash(text: str) -> str:
     """Text with case and spacing ironed out, for comparing a quote with its article."""
@@ -200,10 +274,10 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:32] or "part"
 
 
-def _read_parts(parts: Any, make_id: Callable[[int, str], str]) -> tuple[list["PlannedPart"], list[str]]:
+def _read_parts(parts: Any, make_id: Callable[[int, str], str], most: int = 5) -> tuple[list["PlannedPart"], list[str]]:
     """Planned parts from what the agent handed in, with the problems found. `make_id` gives each its part id."""
-    if not isinstance(parts, list) or not 1 <= len(parts) <= 5:
-        return [], ["parts: plan between one and five parts"]
+    if not isinstance(parts, list) or not 1 <= len(parts) <= most:
+        return [], [f"parts: plan between one and {most} parts"]
     animations = sum(1 for item in parts if isinstance(item, dict) and item.get("kind") == "code_animation")
     if animations > MAX_ANIMATIONS:
         return [], [f"parts: there are {animations} code animations; plan at most {MAX_ANIMATIONS}, since each takes long to build. Show the others with a pulse or a demonstration."]
@@ -229,8 +303,9 @@ class Agent:
         self.trial = trial  # runs an animation's code before it is accepted; tests pass a stand-in
         self.usage = usage or Usage()
         self.progress = Progress()  # what it is doing now, for the student to read while they wait
+        self._noting = threading.Lock()  # parts built side by side add to one notebook
         listing = [f"{group.id} | {group.name} | group | {group.parent or '-'}" for group in region.groups.values()]
-        listing += [f"{s.id} | {s.name} | {s.kind} | {s.parent or '-'}" for s in region.structures.values()]
+        listing += [f"{s.id} | {region.name_of(s.id)} | {s.kind} | {s.parent or '-'}" for s in region.structures.values()]
         self.system = SYSTEM.format(
             region_name=region.name.lower(), structure_list="\n".join(listing), min_statements=MIN_TEACHING_STATEMENTS, max_statements=MAX_TEACHING_STATEMENTS
         )
@@ -379,6 +454,8 @@ class Agent:
     def _background(self, brief: Brief) -> str:
         """What the session is for and what has happened so far, as text for a task."""
         lines = [f"The student asked: {brief.request}" if brief.request else "The student opened the model to explore it; they have not asked for anything yet."]
+        if MODE_NOTES[brief.mode]:
+            lines.append(MODE_NOTES[brief.mode])
         if brief.conversation:
             lines.append("Then:")
             lines += [f"- {'You said' if turn.who == 'tutor' else 'The student said'}: {turn.text}" for turn in brief.conversation]
@@ -390,6 +467,18 @@ class Agent:
             lines.append(f"The notes have {len(brief.pages)} pages. Search them with search_notes for anything these facts leave out.")
         if not brief.facts and not brief.pages:
             lines.append("The student gave no notes that could be read. Use the atlas.")
+        if brief.notebook:
+            lines += [
+                "",
+                "Quotes already checked against their source in this session. To back a statement with one, copy it exactly into the source; there is no need to read the article or page again:",
+                *(checked.as_evidence() for checked in brief.notebook),
+            ]
+        if brief.history:
+            lines += [
+                "",
+                "From this student's earlier sessions (kept by the app, not said by them; no source, so never quote it as a statement):",
+                brief.history,
+            ]
         if brief.plan:
             lines += ["", "The plan:"]
             lines += [f"- [{item.kind}] {item.title}: {item.intent}" for item in brief.plan]
@@ -475,12 +564,23 @@ class Agent:
                 "You have asked enough questions; if they want a session, plan it now from what they have said. "
                 "If you still had to assume something, say what in words_only.\n\n"
             )
+        remembering = (
+            "Where this request touches what they got wrong or found shaky in earlier sessions, aim a part at it: "
+            "test the same idea from a new angle (another case, other options), don't repeat the old question. "
+            "Say in that part's intent which earlier mistake it targets. Don't spend parts re-teaching what was solid unless they ask. "
+            "Earlier mistakes on other topics don't change what this session covers.\n\n"
+            if brief.history
+            else ""
+        )
+        fewest, most = brief.plan_size()
         task = (
-            f"{self._background(brief)}\n\n{deciding}"
-            "Plan two to five parts that build on each other, chosen for this request: what someone revising this topic most needs. "
+            f"{self._background(brief)}\n\n{deciding}{remembering}"
+            f"Plan {fewest} to {most} parts that build on each other, chosen for this request: what someone revising this topic most needs. "
+            f"{KIND_ADVICE[brief.mode]}"
             "Pick the kinds that suit the topic. A damage_slider or click_case fits where a blockage teaches something; for other topics, demonstrations and pulses may be all you need. "
             "A multiple_choice question tests what can only be explained in words, or asks the student to name a highlighted structure. "
             "Look at the structures you intend to use with `describe` and `branches_of` first, so the plan fits what the model has. "
+            "If you read atlas articles or notes pages while planning, give each part the quotes it will need in its `evidence`, so its builder can skip those lookups. "
             "Hand the plan in with submit_plan."
         )
 
@@ -500,9 +600,10 @@ class Agent:
 
         def accept(raw: dict) -> None:
             parts = raw.get("parts")
-            if not isinstance(parts, list) or not 2 <= len(parts) <= 5:
-                raise _Rejected(["parts: plan between two and five parts"])
-            planned, problems = _read_parts(parts, lambda index, title: f"p{index + 1}-{_slug(title)}")
+            if not isinstance(parts, list) or not fewest <= len(parts) <= most:
+                raise _Rejected([f"parts: plan between {fewest} and {most} parts for this {brief.length} {brief.mode} session"])
+            planned, problems = _read_parts(parts, lambda index, title: f"p{index + 1}-{_slug(title)}", most)
+            self._with_planned_evidence(brief, planned, parts)
             try:
                 scope = Scope(can_show=raw.get("can_show") or [], words_only=raw.get("words_only") or [])
             except ValidationError:
@@ -521,9 +622,17 @@ class Agent:
 
     def build(self, brief: Brief, item: PlannedPart) -> Part:
         """Build one planned part, checked. Raises AgentError if nothing acceptable came after several tries."""
+        planned = (
+            "Quotes the planner already checked for this part (copy one exactly into a source to use it; look up anything else you need):\n"
+            + "\n".join(checked.as_evidence() for checked in item.evidence)
+            + "\n\n"
+            if item.evidence
+            else ""
+        )
         task = (
             f"{self._background(brief)}\n\n"
             f'Build this part now: [{item.kind}] "{item.title}". What it should teach: {item.intent}\n\n'
+            f"{planned}"
             f"Look up what you need, making all the lookups you already know you need in the same turn, then hand it in with {SUBMIT_PART_TOOLS[item.kind]['name']}. Leave view.side out: the code chooses the view."
         )
         if item.kind == "code_animation":
@@ -550,8 +659,11 @@ class Agent:
         assert isinstance(fixed, CodeAnimation)
         return fixed
 
-    def _source(self, brief: Brief, evidence: Any, path: str, problems: list[str]) -> dict | None:
-        """Turn the agent's evidence for a statement into a session source, or record why it is not good enough."""
+    def _source(self, brief: Brief, evidence: Any, path: str, problems: list[str], found: list[Checked] | None = None, said: str = "") -> dict | None:
+        """Turn the agent's evidence for a statement into a session source, or record why it is not good enough.
+
+        A quote that passes is added to `found`, if given, for the notebook.
+        """
         kind = evidence.get("type") if isinstance(evidence, dict) else None
         if kind == "model":
             return {"type": "model"}
@@ -567,6 +679,8 @@ class Agent:
                 elif not notes.quoted_on(brief.pages, page, quote):
                     problems.append(f"{path}.quote: this is not on page {page} of the notes word for word; read the page with read_notes_page and copy the sentence exactly")
                 else:
+                    if found is not None:
+                        found.append(Checked("notes", quote.strip(), page=page, said=said))
                     return {"type": "notes", "file": brief.notes_file or "notes.pdf", "page": page}
                 return None
             fact = next((f for f in brief.facts if f.number == evidence.get("fact")), None)
@@ -584,6 +698,8 @@ class Agent:
             elif _squash(quote) not in _squash(article.text):
                 problems.append(f'{path}.quote: this is not in "{article.key}" word for word; read the article and copy the sentence exactly')
             else:
+                if found is not None:
+                    found.append(Checked("atlas", quote.strip(), article=evidence["article"], said=said))
                 return {"type": "atlas", "article": evidence["article"], "url": article.url}
             return None
         if kind == "tutor":
@@ -591,23 +707,58 @@ class Agent:
         problems.append(f"{path}.type: must be atlas, notes, model or tutor")
         return None
 
-    def _with_sources(self, brief: Brief, value: Any, path: str, problems: list[str]) -> Any:
-        """A copy of what was handed in, with every statement's evidence replaced by a checked source."""
+    def _with_sources(self, brief: Brief, value: Any, path: str, problems: list[str], found: list[Checked] | None = None) -> Any:
+        """A copy of what was handed in, with every statement's evidence replaced by a checked source. Quotes that pass go in `found`."""
         if isinstance(value, list):
-            return [self._with_sources(brief, item, f"{path}[{index}]", problems) for index, item in enumerate(value)]
+            return [self._with_sources(brief, item, f"{path}[{index}]", problems, found) for index, item in enumerate(value)]
         if not isinstance(value, dict):
             return value
         if "text" in value and "source" in value:
-            source = self._source(brief, value["source"], f"{path}.source", problems)
+            source = self._source(brief, value["source"], f"{path}.source", problems, found, said=str(value["text"]))
             # Nothing checks what the tutor says from its own knowledge, so a number it remembers must not get in that way.
             if source == {"type": "tutor"} and _LENGTH.search(str(value["text"])):
                 problems.append(f"{path}.text: gives a length, which can't come from your own knowledge; measure it with the tools and use source type model, or leave the number out")
             return {"text": value["text"], "source": source or {"type": "model"}}
-        return {key: self._with_sources(brief, item, f"{path}.{key}", problems) for key, item in value.items()}
+        return {key: self._with_sources(brief, item, f"{path}.{key}", problems, found) for key, item in value.items()}
+
+    def _note(self, brief: Brief, found: list[Checked]) -> None:
+        """Add quotes from accepted work to the session's notebook, once each, keeping the newest MAX_NOTEBOOK."""
+        with self._noting:
+            for checked in found:
+                if not any(checked.same_as(kept) for kept in brief.notebook):
+                    brief.notebook.append(checked)
+            del brief.notebook[:-MAX_NOTEBOOK]
+
+    def _planned_evidence(self, brief: Brief, raw: Any) -> list[Checked]:
+        """The quotes a planner gave for one part, keeping only those really in their source.
+
+        A wrong one is dropped rather than sent back: the plan is fine without it,
+        and its builder would look the fact up anyway.
+        """
+        items = raw.get("evidence") if isinstance(raw, dict) else None
+        if not isinstance(items, list):
+            return []
+        kept: list[Checked] = []
+        for item in items[:6]:
+            if not isinstance(item, dict):
+                continue
+            found: list[Checked] = []
+            self._source(brief, {k: v for k, v in item.items() if k != "for"}, "evidence", [], found, said=str(item.get("for", "")).strip())
+            kept += [checked for checked in found if not any(checked.same_as(k) for k in kept)]
+        if len(kept) < len(items):
+            log.info("planner gave %d quotes for a part; %d were in their source", len(items), len(kept))
+        return kept
+
+    def _with_planned_evidence(self, brief: Brief, planned: list["PlannedPart"], raw_parts: Any) -> None:
+        """Attach to each planned part the checked quotes the planner gave for it. Call only when every part was read."""
+        if isinstance(raw_parts, list) and len(raw_parts) == len(planned):
+            for item, raw in zip(planned, raw_parts):
+                item.evidence = self._planned_evidence(brief, raw)
 
     def _accept_part(self, brief: Brief, item: PlannedPart, raw: dict) -> Part:
         problems: list[str] = []
-        draft = self._with_sources(brief, raw, "part", problems)
+        found: list[Checked] = []
+        draft = self._with_sources(brief, raw, "part", problems, found)
         # The title is the one the student already saw in the plan, whatever the agent calls the part now.
         draft.update(id=item.part_id, kind=item.kind, title=item.title)
         draft.setdefault("statements", [])  # a case tells its story in its own fields
@@ -651,6 +802,9 @@ class Agent:
             problems += seeing
         if problems:
             raise _Rejected(problems)
+        if isinstance(part, MultipleChoice):
+            part = _shuffled(part)
+        self._note(brief, found)
         return part
 
     def _try_code(self, part: CodeAnimation) -> list[str]:
@@ -764,7 +918,8 @@ class Agent:
         drafts = raw.get("statements")
         if not isinstance(drafts, list) or not 1 <= len(drafts) <= 4:
             raise _Rejected(["statements: give one to four"])
-        checked = self._with_sources(brief, drafts, "statements", problems)
+        found: list[Checked] = []
+        checked = self._with_sources(brief, drafts, "statements", problems, found)
         statements: list[Statement] = []
         for index, draft in enumerate(checked):
             try:
@@ -776,11 +931,13 @@ class Agent:
         new_plan = None
         if raw.get("new_plan"):
             taken = {item.part_id for item in brief.plan}
-            new_plan, plan_problems = _read_parts(raw["new_plan"], lambda index, title: f"c{changes + 1}-{index + 1}-{_slug(title)}")
+            new_plan, plan_problems = _read_parts(raw["new_plan"], lambda index, title: f"c{changes + 1}-{index + 1}-{_slug(title)}", brief.plan_size()[1])
+            self._with_planned_evidence(brief, new_plan, raw["new_plan"])
             problems += plan_problems
             problems += [f"new_plan: part id {item.part_id} is already used" for item in new_plan if item.part_id in taken]
         if problems:
             raise _Rejected(problems)
+        self._note(brief, found)
         return ChatAnswer(statements=statements, point_to=point_to, new_plan=new_plan)
 
     # Replanning
@@ -823,10 +980,14 @@ class Agent:
             extra = raw.get("part") if isinstance(raw.get("part"), dict) else {}
             if raw.get("action") != "insert" or extra.get("kind") not in SUBMIT_PART_TOOLS or not str(extra.get("title", "")).strip():
                 raise _Rejected(['action must be "continue", or "insert" with a part that has a title, a kind and an intent'])
+            # The student is waiting mid-session, and an animation takes minutes to build; a plan also holds one at most.
+            if extra["kind"] == "code_animation":
+                raise _Rejected(["part.kind: an extra part can't be a code_animation, which takes too long to build while the student waits; show the point with a demonstration or a pulse, or ask an easier question"])
             title = str(extra["title"]).strip()
             taken = {item.part_id for item in brief.plan}
             part_id = next(c for c in (f"{EXTRA_PREFIX}{n}-{_slug(title)}" for n in range(1, 99)) if c not in taken)
-            return PlannedPart(part_id, title, extra["kind"], f"{str(extra.get('intent', '')).strip()} (Added because: {str(raw.get('reason', '')).strip()})")
+            intent = f"{str(extra.get('intent', '')).strip()} (Added because: {str(raw.get('reason', '')).strip()})"
+            return PlannedPart(part_id, title, extra["kind"], intent, self._planned_evidence(brief, extra))
 
         return self._work(task, DECIDE_TOOL, accept, stage=f"decide after {case.id}", brief=brief, doing="Deciding what to do about your answers")
 
@@ -861,6 +1022,20 @@ class Agent:
             return solid, shaky
 
         return self._work(task, SUBMIT_SUMMARY_TOOL, accept, stage="summary", brief=brief, doing="Writing your summary")
+
+
+# Options that only make sense after the others, kept last when the options are shuffled.
+_STAYS_LAST = re.compile(r"^(all|none|both|neither) of (the )?(above|these|them)\b", re.IGNORECASE)
+
+
+def _shuffled(question: MultipleChoice) -> MultipleChoice:
+    """The question with its options in a random order. The agent tends to write the right answer first,
+    so without this it would nearly always be A. "All of the above" and the like stay at the end."""
+    options = list(question.options)
+    last = [option for option in options if _STAYS_LAST.match(option.text.strip())]
+    rest = [option for option in options if option not in last]
+    random.shuffle(rest)
+    return question.model_copy(update={"options": rest + last})
 
 
 def _gives_away(question: MultipleChoice) -> list[str]:

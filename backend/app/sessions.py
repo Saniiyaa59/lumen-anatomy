@@ -14,12 +14,18 @@ Every session is saved to the store (app/store.py) after each request that
 changes it, and loaded from there when it isn't in memory, so a session survives
 a restart and can be picked up the next day. Parts that were being built ahead
 of the student are not saved; they are built again when needed.
+
+A session left alone is let go of from memory (see _let_go_of_idle), so a
+backend that runs for weeks holds only the sessions in use. The text of the
+notes' pages is saved once, in its own row, not with every save of the session.
 """
 
 import base64
 import binascii
 import logging
 import threading
+import time
+from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
@@ -29,7 +35,8 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import TypeAdapter
 
-from app.agent import EXTRA_PREFIX, PART_ADAPTER, Agent, AgentError, Brief, ChatAnswer, NoteFact, PlannedPart, Question, Turn, sources_used
+from app import learners
+from app.agent import EXTRA_PREFIX, PART_ADAPTER, Agent, AgentError, Brief, ChatAnswer, Checked, NoteFact, PlannedPart, Question, Turn, sources_used
 from app.articles import get_articles
 from app.config import REPO_ROOT, settings
 from app.llm import ClaudeLLM, LLMError, Usage
@@ -82,6 +89,8 @@ _builders = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lumen-build")
 # the student moves on quickly. Parts built at the same time can't see each other's wording,
 # and a plan changed in chat wastes what was built for it, so it is not more.
 BUILD_AHEAD = 2
+# Quiz questions are answered quickly, so a quiz session builds one more part ahead.
+BUILD_AHEAD_BY_MODE = {"quiz": 3}
 # Parts the agent may add after wrong answers, in one session. With no limit, a student
 # who guesses through the options gets a part added after nearly every question.
 MAX_EXTRAS = 2
@@ -175,7 +184,8 @@ class AgentTutor:
 
     def prepare(self, index: int) -> None:
         """Start building the parts at this place in the plan and the BUILD_AHEAD - 1 after it, unless they are already under way."""
-        for item in self.brief.plan[index : index + BUILD_AHEAD]:
+        ahead = BUILD_AHEAD_BY_MODE.get(self.brief.mode, BUILD_AHEAD)
+        for item in self.brief.plan[index : index + ahead]:
             if item.part_id not in self.building:
                 self.building[item.part_id] = _builders.submit(self.agent.build, self.brief, item)
 
@@ -207,10 +217,8 @@ class AgentTutor:
         if not isinstance(last, (ClickCase, MultipleChoice)) or last.id in self.replanned or last.id in self.deciding or not self._may_add_after(last):
             return
         tries = [answer for answer in answers if answer.part_id == last.id]
-        # After the plan's last part the browser goes to the summary and never asks for another part,
-        # so a part added there could not be shown.
-        if self.brief.plan and self.brief.plan[-1].part_id == last.id:
-            return
+        # After the plan's last part too: the browser asks for one more part before the summary
+        # when the last was answered wrong at least once (advance in frontend/src/session/live.ts).
         if _finished(last, tries) and any(not answer.correct for answer in tries):
             self.deciding[last.id] = _builders.submit(self._decide_and_build, last, tries)
 
@@ -300,13 +308,23 @@ class Session:
     question: Question | None = None
     answers: list[StudentAnswer] = field(default_factory=list)
     summary: Summary | None = None
+    learner_id: str | None = None  # whose memory this session's answers and summary go into (app/learners.py)
+    touched: float = field(default_factory=time.monotonic)  # when a request last found it, for letting go of idle sessions
     # One request at a time per session: building and replanning change its state.
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 # Sessions in use, so each request needn't read the store. Every one is also saved there.
-_sessions: dict[str, Session] = {}
-_loading = threading.Lock()  # so two requests can't load the same session twice
+# Least recently used first.
+_sessions: OrderedDict[str, Session] = OrderedDict()
+_loading = threading.Lock()  # so two requests can't load the same session twice, and none is let go of while it is found
+
+# A session nobody has asked about for this long is let go of from memory; the next request loads it from the store.
+IDLE_SECONDS = 30 * 60
+# Unless it holds parts built ahead that the student hasn't had yet: those would cost money to build again.
+IDLE_WITH_PARTS_SECONDS = 6 * 60 * 60
+# Past this many in memory, the least recently used are let go of whatever their age, unless something is running for them.
+MAX_IN_MEMORY = 100
 
 
 @lru_cache
@@ -325,19 +343,64 @@ def make_agent(usage: Usage) -> Agent:
     return Agent(ClaudeLLM(), get_region(), get_articles(), usage)
 
 
+def _running(session: Session) -> bool:
+    """Whether a request or a builder thread is working on this session now."""
+    if session.lock.locked():
+        return True
+    tutor = session.tutor
+    return isinstance(tutor, AgentTutor) and any(not future.done() for future in [*tutor.building.values(), *tutor.deciding.values()])
+
+
+def _holds_parts(session: Session) -> bool:
+    """Whether it holds work done ahead of the student (parts built, a decision made) that isn't saved."""
+    tutor = session.tutor
+    return not session.finished and isinstance(tutor, AgentTutor) and bool(tutor.building or tutor.deciding)
+
+
+def _let_go_of_idle(now: float, keep: str | None = None) -> list[str]:
+    """Drop sessions left alone from memory, with what the tutor was doing for them. Call with _loading held.
+
+    Every session is in the store already, so nothing is lost but work done ahead
+    of the student, which is why a session holding some is kept longer. One that
+    something is running for is never dropped, nor `keep`: the one a request has just
+    found, whose lock it hasn't taken yet. Returns the ids let go of.
+    """
+    dropped = []
+    for session_id, session in list(_sessions.items()):  # least recently used first
+        idle = now - session.touched
+        too_many = len(_sessions) > MAX_IN_MEMORY
+        limit = IDLE_WITH_PARTS_SECONDS if _holds_parts(session) else IDLE_SECONDS
+        if session_id != keep and (too_many or idle > limit) and not _running(session):
+            del _sessions[session_id]
+            _progress.pop(session_id, None)
+            dropped.append(session_id)
+    if dropped:
+        log.info("Let go of %d idle session(s) from memory; %d still held", len(dropped), len(_sessions))
+    return dropped
+
+
+def _hold(session_id: str, session: Session) -> Session:
+    """Keep a session in memory as the most recently used. Call with _loading held."""
+    session.touched = time.monotonic()
+    _sessions[session_id] = session
+    _sessions.move_to_end(session_id)
+    _let_go_of_idle(session.touched, keep=session_id)
+    return session
+
+
 def _find(session_id: str) -> Session:
     """The session with this id: from memory, or else from the store."""
     with _loading:
         if session_id in _sessions:
-            return _sessions[session_id]
+            return _hold(session_id, _sessions[session_id])
         data = get_store().load(session_id)
         if data is not None:
             try:
-                _sessions[session_id] = _restore(data)
-                tutor = _sessions[session_id].tutor
+                session = _restore(session_id, data)
+                tutor = session.tutor
                 if isinstance(tutor, AgentTutor):
                     _progress[session_id] = tutor.agent.progress
-                return _sessions[session_id]
+                return _hold(session_id, session)
             except Exception:
                 log.exception("Session %s was saved but could not be loaded", session_id)
                 raise HTTPException(status_code=410, detail="This session was saved by an older version of Lumen and can't be reopened. Start a new one.") from None
@@ -356,24 +419,37 @@ def _dump_brief(brief: Brief) -> dict[str, Any]:
         "request": brief.request,
         "facts": [asdict(fact) for fact in brief.facts],
         "notes_file": brief.notes_file,
-        "pages": brief.pages,
+        # The pages' text is saved once, in the store's notes table (_keep_pages), not here with every save.
         "conversation": [asdict(turn) for turn in brief.conversation],
         "scope": brief.scope.model_dump() if brief.scope else None,
         "plan": [asdict(item) for item in brief.plan],
         "built": [part.model_dump(mode="json", by_alias=True) for part in brief.built],
+        "history": brief.history,
+        "notebook": [asdict(checked) for checked in brief.notebook],
+        "mode": brief.mode,
+        "length": brief.length,
     }
 
 
-def _restore_brief(data: dict[str, Any]) -> Brief:
+def _restore_brief(session_id: str, data: dict[str, Any]) -> Brief:
+    if "pages" in data:
+        pages = data["pages"]  # saved with the session, before pages had a row of their own
+    else:
+        kept = get_store().load(session_id, table="notes")
+        pages = kept["pages"] if kept else []
     return Brief(
         request=data["request"],
         facts=[NoteFact(**fact) for fact in data["facts"]],
         notes_file=data.get("notes_file"),  # sessions saved before notes were kept page by page have neither
-        pages=data.get("pages", []),
+        pages=pages,
         conversation=[Turn(**turn) for turn in data["conversation"]],
         scope=Scope.model_validate(data["scope"]) if data["scope"] else None,
-        plan=[PlannedPart(**item) for item in data["plan"]],
+        plan=[PlannedPart.from_json(item) for item in data["plan"]],
         built=[PART_ADAPTER.validate_python(part) for part in data["built"]],
+        history=data.get("history", ""),  # sessions saved before the tutor remembered students have none
+        notebook=[Checked.from_json(checked) for checked in data.get("notebook", [])],
+        mode=data.get("mode", "teach"),  # sessions saved before modes were teach sessions
+        length=data.get("length", "standard"),
     )
 
 
@@ -391,6 +467,7 @@ def _dump(session: Session) -> dict[str, Any]:
         "answers": [answer.model_dump(mode="json") for answer in session.answers],
         "usage": session.usage.snapshot(),
         "summary": session.summary.model_dump(mode="json") if session.summary else None,
+        "learner_id": session.learner_id,
     }
     if isinstance(tutor, AgentTutor):
         data["tutor"] = {
@@ -407,7 +484,7 @@ def _dump(session: Session) -> dict[str, Any]:
     return data
 
 
-def _restore(data: dict[str, Any]) -> Session:
+def _restore(session_id: str, data: dict[str, Any]) -> Session:
     """A session saved with _dump, ready to carry on."""
     if data.get("version") != SAVE_VERSION:
         raise ValueError(f"saved with format version {data.get('version')}, this backend reads {SAVE_VERSION}")
@@ -415,7 +492,7 @@ def _restore(data: dict[str, Any]) -> Session:
     saved = data["tutor"]
     tutor: Tutor
     if saved["kind"] == "agent":
-        agent_tutor = AgentTutor(make_agent(usage), _restore_brief(saved["brief"]))
+        agent_tutor = AgentTutor(make_agent(usage), _restore_brief(session_id, saved["brief"]))
         agent_tutor.replanned = set(saved["replanned"])
         agent_tutor.dropped = list(saved["dropped"])
         agent_tutor.repaired = set(saved.get("repaired", []))  # sessions saved before animations could be repaired have none
@@ -437,11 +514,31 @@ def _restore(data: dict[str, Any]) -> Session:
         question=Question(**data["question"]) if data["question"] else None,
         answers=[ANSWER_ADAPTER.validate_python(answer) for answer in data["answers"]],
         summary=Summary.model_validate(data["summary"]) if data["summary"] else None,
+        learner_id=data.get("learner_id"),
     )
 
 
 def _save(session_id: str, session: Session) -> None:
     get_store().save(session_id, _dump(session))
+
+
+def _keep_pages(session_id: str, pages: list[str]) -> None:
+    """Save the text of the notes' pages once, apart from the session, which is saved again after every request."""
+    if pages:
+        get_store().save(session_id, {"pages": pages}, table="notes")
+
+
+def _remember(session: Session, how: Any) -> None:
+    """Change what the tutor remembers about this session's student, if it knows who they are.
+
+    Memory is a help, not part of the session: if it can't be saved, the session goes on.
+    """
+    if session.learner_id is None:
+        return
+    try:
+        learners.change(session.learner_id, how)
+    except Exception:
+        log.exception("Could not update what is remembered about learner %s", session.learner_id)
 
 
 def _read_pdf(data: str) -> bytes:
@@ -515,6 +612,8 @@ def start_session(body: StartRequest) -> SessionStart | TutorQuestion:
     usage = Usage()
     question: Question | None = None
     answer: ChatAnswer | None = None
+    # What earlier sessions showed about this student, read before this one counts as one of them.
+    history = learners.load(body.learner_id).describe() if body.learner_id else ""
 
     if settings.session_source == "agent":
         try:
@@ -522,10 +621,11 @@ def start_session(body: StartRequest) -> SessionStart | TutorQuestion:
             _progress[session_id] = agent.progress
             if body.progress_key:
                 _progress[body.progress_key] = agent.progress
-            brief = Brief(request=request)
+            brief = Brief(request=request, history=history, mode=body.mode, length=body.length)
             if body.notes:
                 brief.notes_file = body.notes.filename
                 brief.pages = read_pages(notes)
+                _keep_pages(session_id, brief.pages)
                 brief.facts = agent.read_notes(request or "Anything in these notes", body.notes.data, body.notes.filename)
             if request:
                 opened = agent.plan(brief)
@@ -544,8 +644,11 @@ def start_session(body: StartRequest) -> SessionStart | TutorQuestion:
         tutor = SampleTutor(load_sample()) if request else ExploreOnlyTutor()
 
     shown = request or f"Explore the {get_region().name.lower()}"
-    session = Session(request=shown, tutor=tutor, usage=usage, notes_name=notes_name, notes_bytes=len(notes), question=question)
-    _sessions[session_id] = session
+    session = Session(request=shown, tutor=tutor, usage=usage, notes_name=notes_name, notes_bytes=len(notes), question=question, learner_id=body.learner_id)
+    with _loading:
+        _hold(session_id, session)
+    if body.learner_id and request:
+        _remember(session, lambda memory: setattr(memory, "sessions", memory.sessions + 1))
     reply = _opening(session_id, session, answer)
     _save(session_id, session)
     return reply
@@ -666,6 +769,7 @@ def record_answer(session_id: str, answer: StudentAnswer) -> AnswerReply:
             raise HTTPException(status_code=422, detail=f"{answer.part_id!r} is not a case this session has been sent")
         session.answers.append(answer)
         session.tutor.answered(session.answers)
+        _remember(session, lambda memory: memory.answered(session_id, session.request, part, answer, get_region()))
         _save(session_id, session)
         return AnswerReply(plan=session.tutor.plan())
 
@@ -685,6 +789,8 @@ def finish_session(session_id: str) -> Summary:
             _save(session_id, session)
         session.finished = True
         _save(session_id, session)
+        summary = session.summary
+        _remember(session, lambda memory: memory.summarised(summary.solid, summary.shaky))
         return session.summary
 
 
@@ -707,6 +813,8 @@ def session_state(session_id: str) -> SessionState:
         claude_calls=session.usage.calls,
         input_tokens=session.usage.input_tokens + session.usage.cache_read_tokens + session.usage.cache_write_tokens,
         output_tokens=session.usage.output_tokens,
+        cache_read_tokens=session.usage.cache_read_tokens,
+        cache_write_tokens=session.usage.cache_write_tokens,
         claude_seconds=round(session.usage.claude_seconds, 1),
         timings=session.usage.snapshot()["timings"],
     )

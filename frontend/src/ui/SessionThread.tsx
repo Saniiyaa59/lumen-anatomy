@@ -2,11 +2,13 @@ import "../session/session.css";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { animationStatus, useAnimationStatus } from "../session/animation.ts";
-import { getTutorSource, type Working } from "../api.ts";
+import { getLearnerMemory, getTutorSource, type Working } from "../api.ts";
 import { selectionStore } from "../selection/store.ts";
 import { askOptions, atlasTitle, parseSession, type ClickCase, type CodeAnimation, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
 import { inTarget } from "../session/grade.ts";
+import { lastTime, type LastTime } from "../session/lastTime.ts";
 import { liveSessions } from "../session/live.ts";
+import { LENGTHS, loadOptions, MODES, saveOptions, type SessionOptions } from "../session/options.ts";
 import { currentBeat, currentPart, currentStep, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
 
 const KIND_NAMES: Record<Part["kind"], string> = {
@@ -32,10 +34,40 @@ function selectIfNothing(pointTo: string[]): void {
   if (pointTo.length > 0 && selectionStore.getState().selected.length === 0) selectionStore.set(pointTo);
 }
 
-/** Ask the backend for a session on what the student typed, with their notes if they attached any. Empty: just explore. */
+/** Ask the backend for a session on what the student typed, with their notes if they attached any, run the way they picked last. Empty: just explore. */
 function startSession(request: string, notes: File | null): void {
   selectionStore.clear();
-  void liveSessions.start(request, notes).then(selectIfNothing);
+  void liveSessions.start(request, notes, loadOptions()).then(selectIfNothing);
+}
+
+/** How the session will be run: teach, quiz or exam, and how long. Kept for next time. */
+function SessionPicker({ disabled }: { disabled: boolean }) {
+  const [options, setOptions] = useState<SessionOptions>(loadOptions);
+  const pick = (changed: Partial<SessionOptions>) => {
+    const next = { ...options, ...changed };
+    setOptions(next);
+    saveOptions(next);
+  };
+  const hint = MODES.find((mode) => mode.value === options.mode)?.hint;
+  return (
+    <div className="thread-picker">
+      <div className="thread-segments" role="group" aria-label="How the session is run">
+        {MODES.map((mode) => (
+          <button key={mode.value} type="button" aria-pressed={options.mode === mode.value} disabled={disabled} onClick={() => pick({ mode: mode.value })}>
+            {mode.label}
+          </button>
+        ))}
+      </div>
+      <div className="thread-segments thread-segments-small" role="group" aria-label="How long the session is">
+        {LENGTHS.map((length) => (
+          <button key={length.value} type="button" aria-pressed={options.length === length.value} disabled={disabled} onClick={() => pick({ length: length.value })}>
+            {length.label}
+          </button>
+        ))}
+      </div>
+      {hint && <p className="thread-picker-hint">{hint}</p>}
+    </div>
+  );
 }
 
 /** Play the sample held in the app itself, with no backend. The way out when the backend can't be reached. */
@@ -604,16 +636,35 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
   );
 }
 
+/** A reminder of what the student got wrong last time, with a way to go over it. */
+function LastTimeNote({ remembered }: { remembered: LastTime }) {
+  return (
+    <div className="thread-last-time" role="note">
+      <p>
+        {remembered.line}
+        {remembered.more > 0 && ` And ${remembered.more} more ${remembered.more === 1 ? "mistake" : "mistakes"} that day.`}
+      </p>
+      <button type="button" className="thread-suggestion" onClick={() => startSession(remembered.request, null)}>
+        Go over {remembered.more > 0 ? "them" : "it"} again
+      </button>
+    </div>
+  );
+}
+
 /** Shown before any session: what the tutor does and how to begin. */
 function StartScreen({ state }: { state: PlayerState }) {
   // Whether the backend builds sessions with Claude or hands out its sample; unknown until it answers.
   const [source, setSource] = useState<"sample" | "agent" | null>(null);
+  // The student's latest mistakes, if the backend remembers any (backend/app/learners.py).
+  const [remembered, setRemembered] = useState<LastTime | null>(null);
   useEffect(() => {
     let cancelled = false;
     getTutorSource().then(
       (found) => !cancelled && setSource(found),
       () => undefined,
     );
+    // Read again each time the start screen opens, so it includes the session just finished.
+    void getLearnerMemory().then((memory) => !cancelled && setRemembered(lastTime(memory)));
     return () => {
       cancelled = true;
     };
@@ -622,6 +673,8 @@ function StartScreen({ state }: { state: PlayerState }) {
     <div className="thread-start">
       <h2>What do you need to be ready for?</h2>
       <p>Tell the tutor a topic. It builds a study session on the model: it shows, asks you to click where, and explains from your notes and the atlas.</p>
+      <SessionPicker disabled={state.pending} />
+      {remembered && !state.pending && <LastTimeNote remembered={remembered} />}
       <button type="button" className="thread-suggestion" disabled={state.pending} onClick={() => startSession(SUGGESTION, null)}>
         Blood supply of the heart
       </button>

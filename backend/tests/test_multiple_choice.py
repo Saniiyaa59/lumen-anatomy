@@ -3,7 +3,8 @@
 import pytest
 
 from app import sessions
-from app.agent import Brief, PlannedPart, _gives_away, sources_used
+from app import agent as agent_module
+from app.agent import Brief, PlannedPart, _gives_away, _shuffled, sources_used
 from app.session_schemas import ChoiceAnswer, MultipleChoice
 from test_agent import (  # the scripted stand-in for Claude, and its fixture
     CIRCUMFLEX,
@@ -40,6 +41,12 @@ def choice_draft(**changes):
         ],
     }
     return draft | changes
+
+
+@pytest.fixture(autouse=True)
+def options_in_the_order_written(monkeypatch):
+    """Keep the right answer first here, so a pick of 0 is right; shuffling is tested on its own below."""
+    monkeypatch.setattr(agent_module, "_shuffled", lambda question: question)
 
 
 def build(draft, item=NAME_IT):
@@ -247,11 +254,12 @@ def test_a_group_in_look_at_or_highlight_stands_for_the_structures_in_it():
 
 
 def test_the_plan_tools_say_how_many_parts_a_plan_may_have():
+    from app.agent import MAX_PLAN
     from app.agent_tools import ANSWER_STUDENT_TOOL, SUBMIT_PLAN_TOOL
 
     new_plan = ANSWER_STUDENT_TOOL["input_schema"]["properties"]["new_plan"]
     parts = SUBMIT_PLAN_TOOL["input_schema"]["properties"]["parts"]
-    assert (new_plan["minItems"], new_plan["maxItems"], parts["minItems"], parts["maxItems"]) == (1, 5, 2, 5)
+    assert (new_plan["minItems"], new_plan["maxItems"], parts["minItems"], parts["maxItems"]) == (1, MAX_PLAN, 2, MAX_PLAN)
 
 
 def test_two_wrong_picks_count_as_done_so_the_decision_starts_then():
@@ -264,9 +272,29 @@ def test_two_wrong_picks_count_as_done_so_the_decision_starts_then():
     assert tutor.deciding[question.id].result() is None  # the browser shows the answer now, so the decision has started
 
 
-def test_nothing_is_decided_after_the_plans_last_part_since_the_summary_comes_next():
+def test_a_wrong_pick_on_the_plans_last_part_can_still_get_an_extra_part_before_the_summary():
     question, _ = build(choice_draft())
-    agent, llm = agent_with()  # no decide_next reply scripted: asking would fail the test
+    extra = {"title": "Where the right coronary artery runs", "kind": "demonstration", "intent": "Show its course."}
+    agent, _ = agent_with(
+        decide_next=[reply(call("decide_next", action="insert", reason="Mixed up left and right.", part=extra))],
+        submit_demonstration=[reply(call("submit_demonstration", **demo_draft()))],
+    )
     tutor = sessions.AgentTutor(agent, Brief(request="x", plan=[NAME_IT], built=[question]))
     tutor.answered(picks(1, 0))
-    assert tutor.deciding == {} and llm.asked == []
+    assert list(tutor.deciding) == [NAME_IT.part_id]  # started while the student reads the feedback
+    added = tutor.next_part(picks(1, 0))
+    assert added.title == "Where the right coronary artery runs" and [item.title for item in tutor.brief.plan][-1] == added.title
+    assert tutor.next_part(picks(1, 0)) is None
+
+
+def test_the_options_are_shuffled_with_all_of_the_above_kept_last():
+    question, _ = build(choice_draft())
+    every = question.options[1].model_copy(update={"text": "All of the above"})
+    question = question.model_copy(update={"options": [*question.options, every]})
+    seen_first = set()
+    for _ in range(60):
+        shuffled = _shuffled(question)
+        assert sorted(o.text for o in shuffled.options) == sorted(o.text for o in question.options)
+        assert shuffled.options[-1].text == "All of the above"
+        seen_first.add(shuffled.options[0].text)
+    assert seen_first == {"Right coronary artery", "Left anterior descending artery", "Circumflex artery"}

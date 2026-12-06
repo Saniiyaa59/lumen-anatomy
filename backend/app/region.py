@@ -10,6 +10,7 @@ is in front of what), because that needs the geometry library and a moment to
 build its search tree.
 """
 
+import re
 import threading
 from functools import cached_property, lru_cache
 from pathlib import Path
@@ -216,8 +217,14 @@ class Region:
         return list(dict.fromkeys(covered))
 
     def name_of(self, entry_id: str) -> str:
+        """The name a student reads. The atlas lost one cardiac vein's name ("????????"); it is described by what it joins,
+        as displayName in frontend/src/registry.ts does."""
         entry = self.structures.get(entry_id) or self.groups.get(entry_id)
-        return entry.name if entry else entry_id
+        if entry is None:
+            return entry_id
+        if not re.search(r"[a-z]", entry.name, re.IGNORECASE):
+            return f"Unnamed vessel ({self.name_of(entry.parent)})" if entry.parent else "Unnamed structure"
+        return entry.name
 
     @cached_property
     def article_keys(self) -> frozenset[str]:

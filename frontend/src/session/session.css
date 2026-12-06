@@ -729,6 +729,73 @@ a.source:hover {
   cursor: pointer;
 }
 
+/* On the start screen: how the session is run (teach, quiz, exam) and how long. */
+.thread-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.thread-segments {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.thread-segments button {
+  padding: 6px 12px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  font: inherit;
+  color: var(--text-2);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.thread-segments button:first-child {
+  border-left: 0;
+}
+
+.thread-segments button[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.thread-segments button:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.thread-segments-small button {
+  padding: 3px 10px;
+  font-size: 0.85em;
+}
+
+.thread-picker-hint {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--text-3);
+}
+
+/* On the start screen: what the student got wrong last time. */
+.thread-last-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--warn);
+  border-radius: 6px;
+  background: var(--fill-1);
+}
+
+.thread-last-time p {
+  margin: 0;
+  color: var(--text);
+}
+
 .thread-suggestion:hover {
   background: var(--fill-2);
 }

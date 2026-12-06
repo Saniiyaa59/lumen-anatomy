@@ -20,6 +20,15 @@ Link = Annotated[str, Field(pattern=r"^https?://")]
 PartKind = Literal["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene", "code_animation"]
 
 
+# How a session is run, chosen by the student before it starts. "teach" explains and checks;
+# "quiz" is mostly quick questions; "exam" is harder, exam-style questions with little teaching.
+SessionMode = Literal["teach", "quiz", "exam"]
+# How many parts the plan has, within the range each mode allows (PLAN_SIZES in app/agent.py).
+SessionLength = Literal["short", "standard", "long"]
+
+# What a learner id may look like: the browser makes one with crypto.randomUUID.
+LEARNER_ID = r"^[A-Za-z0-9_-]{8,64}$"
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -521,6 +530,11 @@ class StartRequest(_Model):
     # Any string the browser makes up, to ask GET /api/sessions/progress/{key} what the tutor
     # is doing before the session (and its id) exists. Optional.
     progress_key: str | None = Field(default=None, max_length=100)
+    # A random id the browser made up once and keeps (frontend/src/learner.ts), so the tutor can
+    # remember this student's mistakes from one session to the next (app/learners.py). Optional.
+    learner_id: str | None = Field(default=None, pattern=LEARNER_ID)
+    mode: SessionMode = "teach"
+    length: SessionLength = "standard"
 
 
 class ClickAnswer(_Model):
@@ -621,5 +635,8 @@ class SessionState(_Model):
     claude_calls: int
     input_tokens: int
     output_tokens: int
+    # Of input_tokens, those read from the prompt cache and those written to it; the rest were sent fresh. They are priced differently.
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     claude_seconds: float  # waiting for Claude, summed; builders run side by side, so more than the time that passed
     timings: list[Timing]  # the latest requests, oldest first

@@ -38,7 +38,10 @@ The plan is in [Next steps](#next-steps).
    | Case | Reads a patient story and clicks where the problem is. Names are hidden, and the browser grades the click |
    | Question | Multiple choice, picked with a click or the keys 1–5. The answer is shown after two wrong picks |
 
-4. **Adapt.** After a wrong answer, the tutor decides whether to add a part aimed at that mistake. It decides at most twice per session, never after an added part, and never after the last part. The decision starts as soon as the answer is final, so the added part is usually ready by the time the student presses Next.
+4. **Adapt.** After a wrong answer, the tutor decides whether to add a part aimed at that mistake. It decides at most twice per session, never after an added part, the last part included (the browser asks for one more part before the summary). The decision starts as soon as the answer is final, so the added part is usually ready by the time the student presses Next.
+   Before starting, the student picks how the session runs (Teach me, Quiz me or Exam practice) and how long it is (Short, Standard or Long). A quiz is nearly all questions; exam practice asks harder questions on patient stories with no teaching parts.
+
+   The tutor also remembers mistakes across sessions. The start screen reminds the student of their latest one ("Yesterday you mixed up “Circumflex artery” and “Right coronary artery”") with a button to go over it, and the next session's plan aims at those mistakes from a new angle.
 5. **Chat.** At any point the student can select structures and ask about them. The answer is sourced like everything else, and can change the remaining plan.
 6. **Summary.** The summary shows:
    - a score (right first time);
@@ -106,15 +109,18 @@ One Claude model, `claude-opus-5-5` by default, handles every task: planning, bu
 | What each statement says, and which source backs it | Every atlas or notes quote appears word for word in its source |
 | What to show, hide and highlight | What a part highlights can actually be seen from the camera's side; the view is settled by measuring the model |
 | The cases, questions, right answers and feedback | A question has one right answer, its wording doesn't give the answer away, and no option repeats another |
-| Whether to add a part after a wrong answer | Parts are added at most twice, never after an added part, and never after the last part |
+| Whether to add a part after a wrong answer | Parts are added at most twice and never after an added part |
 | The summary's wording | The summary's list of sources is collected by code, not by the agent |
 
 ### Formats and storage
 
 - **Session format:** sessions use one format, `lumen.session/0.1`, shared by the backend's Pydantic models ([`session_schemas.py`](backend/app/session_schemas.py)) and the browser's types and check ([`format.ts`](frontend/src/session/format.ts)). It is described in [`docs/session_format.md`](docs/session_format.md), along with every endpoint.
-- **What is stored:** each session is saved to SQLite (`data/lumen.db`), so it survives a restart. That includes the request, the parts sent, every answer, the agent's plan, its token use, and timings for each Claude call.
+- **What is stored:** each session is saved to SQLite (`data/lumen.db`), so it survives a restart. That includes the request, the parts sent, every answer, the agent's plan, its token use, and timings for each Claude call. Sessions left idle are let go of from memory and reloaded when needed.
+- **Session notebook:** every quote the checks accept is kept with the session, and later work (the next parts, chat, added parts) is shown them ready to reuse, so it skips looking up the same article again. The planner can also hand each part the quotes it read while planning.
 - **Notes:** the facts Claude reads from uploaded notes, and each page's text, are saved with the session so they can be searched. The PDF file itself is not kept.
 - **History:** the browser keeps a history of past sessions, so they can be reopened.
+- **Session modes:** the start request can carry `mode` (teach, quiz, exam) and `length` (short, standard, long). Each pair sets the range of parts the plan must have ([`PLAN_SIZES`](backend/app/agent.py)), and quiz and exam sessions tell every task what the mode means.
+- **Learner memory:** the browser sends a random learner id with each new session. The backend remembers that learner's wrong answers and each summary's solid and shaky topics ([`learners.py`](backend/app/learners.py)), and the next session's plan aims at old mistakes. `GET /api/learners/{id}` shows what is remembered, and `DELETE` forgets it.
 
 ### The model
 

@@ -346,6 +346,26 @@ _PLANNED_PART = {
         "title": {"type": "string", "description": "Shown to the student in the plan."},
         "kind": {"type": "string", "enum": _PART_KINDS},
         "intent": {"type": "string", "description": "A note to yourself: what this part should teach and on which structures. The student does not see it."},
+        "evidence": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "enum": ["atlas", "notes"]},
+                    "article": {"type": "string", "description": "atlas only: the article's key"},
+                    "page": {"type": "integer", "description": "notes only: the page the quote is on"},
+                    "quote": {"type": "string", "description": "Copied word for word from what you read"},
+                    "for": {"type": "string", "description": "What in the part it backs, in a few words"},
+                },
+                "required": ["type", "quote"],
+            },
+            "description": (
+                "Optional. Quotes you already read while planning that this part will need, copied word for word, "
+                "so whoever builds it can use them without looking them up again. Quotes that aren't in their source are dropped. "
+                "Don't read articles only to fill this."
+            ),
+        },
     },
     "required": ["title", "kind", "intent"],
 }
@@ -358,7 +378,7 @@ SUBMIT_PLAN_TOOL: dict[str, Any] = {
         "properties": {
             "can_show": {"type": "array", "items": {"type": "string"}, "description": "Short sentences: what the model can show for this request."},
             "words_only": {"type": "array", "items": {"type": "string"}, "description": "Short sentences: what matters for this request but can only be explained, because the model lacks it."},
-            "parts": {"type": "array", "items": _PLANNED_PART, "minItems": 2, "maxItems": 5, "description": "Two to five parts, in order."},
+            "parts": {"type": "array", "items": _PLANNED_PART, "minItems": 2, "maxItems": 12, "description": "The parts, in order. The task says how many this session takes."},
         },
         "required": ["can_show", "words_only", "parts"],
     },
@@ -407,7 +427,7 @@ ANSWER_STUDENT_TOOL: dict[str, Any] = {
                 "type": "array",
                 "items": _PLANNED_PART,
                 "minItems": 1,
-                "maxItems": 5,
+                "maxItems": 12,
                 "description": "Only to change direction: one to five parts that replace every part the student has not been given yet. Leave it out to keep the plan.",
             },
         },

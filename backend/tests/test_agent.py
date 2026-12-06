@@ -219,11 +219,11 @@ def test_plan_looks_things_up_then_hands_in_a_plan():
     assert "Septal branches" in first_results[1]["content"]
     # The plan with too few parts was sent back with the reason.
     rejected = llm.asked[2][1][-1]["content"][0]
-    assert rejected["is_error"] is True and "between two and five" in rejected["content"]
+    assert rejected["is_error"] is True and "between 2 and 5 parts" in rejected["content"]
     # Every request was timed and labelled with what came of it.
     timings = agent.usage.timings
     assert [t["stage"] for t in timings] == ["plan"] * 3
-    assert [t["did"] for t in timings] == ["lookups: describe, branches_of", "submit_plan rejected: parts: plan between two and five parts", "submit_plan accepted"]
+    assert [t["did"] for t in timings] == ["lookups: describe, branches_of", "submit_plan rejected: parts: plan between 2 and 5 parts for this standard teach session", "submit_plan accepted"]
     assert all(t["claude_seconds"] >= 0 and t["here_seconds"] >= 0 for t in timings)
     assert timings[0]["output_tokens"] == 200 and timings[0]["input_tokens"] == 1000
     assert agent.usage.claude_seconds >= 0
@@ -482,6 +482,17 @@ def test_decide_can_carry_on_or_ask_for_one_extra_part():
     task = llm.asked[0][1][0]["content"]
     assert "try 1: Anterior interventricular artery (anterior_interventricular_artery.0 at 0.0800 m); wrong" in task
     assert "try 2" in task and "correct" in task
+
+
+def test_an_extra_part_cannot_be_an_animation():
+    case = built_case()
+    brief = Brief(request="x", plan=[CASE_ITEM], built=[case])
+    animation = {"title": "Blood through the left side", "kind": "code_animation", "intent": "Show the flow."}
+    pulse = {"title": "Follow the LAD", "kind": "pulse", "intent": "Show where it runs."}
+    agent, llm = agent_with(decide_next=[reply(call("decide_next", action="insert", reason="Missed the course.", part=animation)), reply(call("decide_next", action="insert", reason="Missed the course.", part=pulse))])
+    assert agent.decide(brief, case, wrong_then_right()).kind == "pulse"
+    sent_back = json.dumps(llm.asked[1][1][-1]["content"])
+    assert "can't be a code_animation" in sent_back
 
 
 def test_summarise_judges_from_the_clicks_and_sources_are_collected_by_code():
