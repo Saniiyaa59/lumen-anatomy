@@ -585,5 +585,8 @@ class SessionState(_Model):
     claude_calls: int
     input_tokens: int
     output_tokens: int
+    # Of input_tokens, those read from the prompt cache and those written to it; the rest were sent fresh. They are priced differently.
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     claude_seconds: float  # waiting for Claude, summed; builders run side by side, so more than the time that passed
     timings: list[Timing]  # the latest requests, oldest first

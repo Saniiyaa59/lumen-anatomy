@@ -766,6 +766,8 @@ def session_state(session_id: str) -> SessionState:
         claude_calls=session.usage.calls,
         input_tokens=session.usage.input_tokens + session.usage.cache_read_tokens + session.usage.cache_write_tokens,
         output_tokens=session.usage.output_tokens,
+        cache_read_tokens=session.usage.cache_read_tokens,
+        cache_write_tokens=session.usage.cache_write_tokens,
         claude_seconds=round(session.usage.claude_seconds, 1),
         timings=session.usage.snapshot()["timings"],
     )

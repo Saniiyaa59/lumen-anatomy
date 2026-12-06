@@ -1,0 +1,75 @@
+{
+  "about": "What the evaluation asks the tutor for. Each topic is run in every mode chosen. `reply` is what the simulated student says if the tutor asks a question before planning; `tests` says why the topic is here. `expect_question` is true where the request is too vague to plan, so the tutor should ask first.",
+  "topics": [
+    {
+      "id": "blood-supply",
+      "request": "Prepare me on the blood supply of the heart",
+      "reply": "The coronary arteries and their branches",
+      "tests": "The main topic the model was built for; everything can be shown.",
+      "expect_question": false
+    },
+    {
+      "id": "lad-blockage",
+      "request": "What happens when the LAD is blocked?",
+      "reply": "Which parts of the heart lose their blood supply",
+      "tests": "Clinical reasoning on one vessel; good for click cases.",
+      "expect_question": false
+    },
+    {
+      "id": "dominance",
+      "request": "Explain coronary dominance",
+      "reply": "Right versus left dominance and what decides it",
+      "tests": "A concept that is mostly words: the model shows one heart, not variants.",
+      "expect_question": false
+    },
+    {
+      "id": "cardiac-veins",
+      "request": "Where do the cardiac veins drain?",
+      "reply": "The coronary sinus and the veins that join it",
+      "tests": "The venous side, including a vein whose name the atlas lost.",
+      "expect_question": false
+    },
+    {
+      "id": "wall-supply",
+      "request": "Which artery supplies which wall of the left ventricle?",
+      "reply": "Anterior, lateral, inferior walls and the septum",
+      "tests": "Words-only facts the model can't show directly.",
+      "expect_question": false
+    },
+    {
+      "id": "valves",
+      "request": "Teach me the heart valves and their leaflets",
+      "reply": "All four valves and their leaflets",
+      "tests": "Small structures; hard to frame on the model.",
+      "expect_question": false
+    },
+    {
+      "id": "papillary",
+      "request": "Papillary muscles: where they are and what they do",
+      "reply": "Both ventricles",
+      "tests": "Structure and function together.",
+      "expect_question": false
+    },
+    {
+      "id": "great-vessels",
+      "request": "The great vessels entering and leaving the heart",
+      "reply": "Aorta, pulmonary trunk, venae cavae and pulmonary veins",
+      "tests": "Large structures across both circulations.",
+      "expect_question": false
+    },
+    {
+      "id": "pulmonary-veins",
+      "request": "Pulmonary veins and the left atrium",
+      "reply": "How many there are and where they enter",
+      "tests": "A narrow topic: should still make a full plan without padding.",
+      "expect_question": false
+    },
+    {
+      "id": "vague",
+      "request": "I have a cardio exam tomorrow",
+      "reply": "The coronary arteries and what happens when one is blocked",
+      "tests": "Too vague to plan: the tutor should ask what the exam covers first.",
+      "expect_question": true
+    }
+  ]
+}
