@@ -63,7 +63,7 @@ def test_the_notes_tools_run_and_say_so_when_there_are_no_pages():
 
 def statement_from_notes(**source):
     draft = demo_draft()
-    draft["statements"] = [{"text": "Your notes call it the widow maker.", "source": {"type": "notes", **source}}]
+    draft["statements"] = [{"text": "Your notes call it the widow maker.", "source": {"type": "notes", **source}}, *draft["statements"][1:]]
     return draft
 
 
@@ -146,5 +146,5 @@ def test_a_pdf_that_cannot_be_read_gives_no_pages_rather_than_failing():
 def test_the_agent_is_told_a_statement_says_only_what_its_source_says():
     # A live answer cited page 2 for "You will use it in the patient case at the end of this session."
     agent, _ = agent_with()
-    assert "A statement says only what its source says" in agent.system
-    assert "leave remarks about the session out" in agent.system
+    assert "A statement with a notes or atlas source says only what that source says" in agent.system
+    assert "Leave out remarks about the session itself" in agent.system

@@ -1,12 +1,13 @@
 import "../session/session.css";
-import { Fragment, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
+import { animationStatus, useAnimationStatus } from "../session/animation.ts";
 import { getTutorSource, type Working } from "../api.ts";
 import { selectionStore } from "../selection/store.ts";
-import { askOptions, atlasTitle, parseSession, type ClickCase, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
+import { askOptions, atlasTitle, parseSession, type ClickCase, type CodeAnimation, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
 import { inTarget } from "../session/grade.ts";
 import { liveSessions } from "../session/live.ts";
-import { currentBeat, currentPart, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
+import { currentBeat, currentPart, currentStep, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
 
 const KIND_NAMES: Record<Part["kind"], string> = {
   demonstration: "Demonstration",
@@ -15,6 +16,7 @@ const KIND_NAMES: Record<Part["kind"], string> = {
   click_case: "Case",
   multiple_choice: "Question",
   scene: "Animation",
+  code_animation: "Generated animation",
 };
 
 /** Parts the student answers, whose result shows in the thread and the summary. */
@@ -42,8 +44,11 @@ function startBuiltInSample(): void {
   playerStore.start(parseSession(sampleSession));
 }
 
-/** Where a fact came from, shown under it. */
-function SourceTag({ source }: { source: Source }) {
+/**
+ * Where a fact came from, as a pill at the end of it. What the tutor said from its own
+ * knowledge gets a warning pill; `spelledOut` says why in full, for the list of sources.
+ */
+function SourceTag({ source, spelledOut = false }: { source: Source; spelledOut?: boolean }) {
   switch (source.type) {
     case "notes":
       return (
@@ -67,14 +72,24 @@ function SourceTag({ source }: { source: Source }) {
       );
     case "model":
       return <span className="source">Measured on the model</span>;
+    case "tutor":
+      return (
+        <span className="source source-unchecked" title="The tutor wrote this from what it knows of anatomy. It was not checked against your notes or the atlas.">
+          <span className="source-bang" aria-hidden="true">
+            !
+          </span>
+          {spelledOut ? <>Tutor&rsquo;s own knowledge, not checked against a source</> : "Unverified"}
+        </span>
+      );
   }
 }
 
 function StatementView({ statement, className = "statement" }: { statement: Statement; className?: string }) {
   return (
     <div className={className}>
-      <p>{statement.text}</p>
-      <SourceTag source={statement.source} />
+      <p>
+        {statement.text} <SourceTag source={statement.source} />
+      </p>
     </div>
   );
 }
@@ -103,63 +118,129 @@ function SliderControls({ part, at }: { part: DamageSlider; at: number }) {
 }
 
 /**
- * A scene's beats: the reading so far, where it is, and Back, Pause or Play, Next.
- * It plays on its own, each beat for its own number of seconds, until the last beat
- * or until the student pauses it. Stepping by hand pauses it.
+ * Back, Pause or Play, Next and a dot for each step, for a scene or a code animation.
+ * The part plays on its own, each step for its own number of seconds, until the last
+ * step or until the student pauses it. Stepping by hand pauses it.
  */
-function SceneControls({ part, state }: { part: Scene; state: PlayerState }) {
-  const current = currentBeat(state);
-  const beat = current?.beat ?? 0;
-  const paused = current?.paused ?? true;
-  const last = part.beats.length - 1;
+function StepControls({ seconds, at, paused }: { seconds: number[]; at: number; paused: boolean }) {
+  const last = seconds.length - 1;
+  const wait = seconds[at];
   useEffect(() => {
-    if (paused || beat >= last) return;
-    const timer = window.setTimeout(() => playerStore.setBeat(beat + 1), part.beats[beat].seconds * 1000);
+    if (paused || at >= last) return;
+    const timer = window.setTimeout(() => playerStore.setBeat(at + 1), wait * 1000);
     return () => window.clearTimeout(timer);
-  }, [part, beat, paused, last]);
+  }, [at, paused, last, wait]);
   const step = (to: number) => {
     playerStore.setPaused(true);
     playerStore.setBeat(to);
   };
+  return (
+    <div className="scene-controls">
+      <button type="button" onClick={() => step(at - 1)} disabled={at === 0} aria-label="Previous step">
+        ‹
+      </button>
+      {at === last ? (
+        <button type="button" onClick={() => playerStore.replay()}>
+          Replay
+        </button>
+      ) : (
+        <button type="button" onClick={() => playerStore.setPaused(!paused)}>
+          {paused ? "Play" : "Pause"}
+        </button>
+      )}
+      <button type="button" onClick={() => step(at + 1)} disabled={at === last} aria-label="Next step">
+        ›
+      </button>
+      <span className="scene-dots" aria-label={`Step ${at + 1} of ${seconds.length}`}>
+        {seconds.map((_, index) => (
+          <button
+            type="button"
+            key={index}
+            className="scene-dot"
+            data-state={index === at ? "current" : index < at ? "seen" : "ahead"}
+            aria-label={`Go to step ${index + 1}`}
+            onClick={() => step(index)}
+          />
+        ))}
+      </span>
+    </div>
+  );
+}
+
+function stepHint(at: number, count: number, paused: boolean): string {
+  const where = `Step ${at + 1} of ${count}.`;
+  if (at === count - 1) return `${where} That's the end of the animation.`;
+  return `${where} ${paused ? "Paused." : "Playing on its own; step through by hand to pause."}`;
+}
+
+/**
+ * A code animation: its steps, with the title and reading of the one showing. Pausing
+ * holds it on a step; what moves on the model keeps moving. If the code failed, the
+ * reason is shown, with every step's reading under it so the notes are not lost with
+ * the animation, and either word that the tutor is rewriting it or a way to run it again.
+ */
+function AnimationControls({ part, state }: { part: CodeAnimation; state: PlayerState }) {
+  const { error, fixing } = useAnimationStatus();
+  const current = currentStep(state);
+  const at = current?.step ?? 0;
+  const paused = current?.paused ?? true;
+  if (error !== null) {
+    return (
+      <div className="thread-task">
+        <p className="animation-error" role="alert">
+          <strong>The animation stopped.</strong> {error}
+        </p>
+        {fixing ? (
+          <p className="thread-hint">The tutor is rewriting it. This takes a minute or so; the steps below can still be read.</p>
+        ) : (
+          <div className="scene-controls">
+            <button type="button" onClick={() => animationStatus.replay()}>
+              Try again
+            </button>
+          </div>
+        )}
+        {part.steps.map((step, i) => (
+          <Fragment key={i}>
+            <h4 className="step-title">
+              <span className="step-number">{i + 1}</span> {step.title}
+            </h4>
+            {step.statements.map((statement, j) => (
+              <StatementView statement={statement} key={j} />
+            ))}
+          </Fragment>
+        ))}
+      </div>
+    );
+  }
+  const shown = part.steps[at];
+  return (
+    <div className="thread-task">
+      <StepControls seconds={part.steps.map((step) => step.seconds)} at={at} paused={paused} />
+      <h4 className="step-title">
+        <span className="step-number">{at + 1}</span> {shown.title}
+      </h4>
+      {shown.statements.map((statement, i) => (
+        <StatementView statement={statement} key={`${at}-${i}`} className="statement statement-live" />
+      ))}
+      <p className="thread-hint">{stepHint(at, part.steps.length, paused)} This animation was written as code for this session.</p>
+    </div>
+  );
+}
+
+/** A scene's beats: where it is, and the reading so far. */
+function SceneControls({ part, state }: { part: Scene; state: PlayerState }) {
+  const current = currentBeat(state);
+  const beat = current?.beat ?? 0;
+  const paused = current?.paused ?? true;
   // What the beats so far have said, so a beat that moves on doesn't take the reading with it.
   const said = part.beats.slice(0, beat + 1).flatMap((shown, index) => shown.statements.map((statement) => ({ statement, index })));
   return (
     <div className="thread-task">
-      <div className="scene-controls">
-        <button type="button" onClick={() => step(beat - 1)} disabled={beat === 0} aria-label="Previous step">
-          ‹
-        </button>
-        {beat === last ? (
-          <button type="button" onClick={() => playerStore.replay()}>
-            Replay
-          </button>
-        ) : (
-          <button type="button" onClick={() => playerStore.setPaused(!paused)}>
-            {paused ? "Play" : "Pause"}
-          </button>
-        )}
-        <button type="button" onClick={() => step(beat + 1)} disabled={beat === last} aria-label="Next step">
-          ›
-        </button>
-        <span className="scene-dots" aria-label={`Step ${beat + 1} of ${part.beats.length}`}>
-          {part.beats.map((_, index) => (
-            <button
-              type="button"
-              key={index}
-              className="scene-dot"
-              data-state={index === beat ? "current" : index < beat ? "seen" : "ahead"}
-              aria-label={`Go to step ${index + 1}`}
-              onClick={() => step(index)}
-            />
-          ))}
-        </span>
-      </div>
+      <StepControls seconds={part.beats.map((shown) => shown.seconds)} at={beat} paused={paused} />
       {said.map(({ statement, index }, i) => (
         <StatementView statement={statement} key={i} className={index === beat ? "statement statement-live" : "statement"} />
       ))}
-      <p className="thread-hint">
-        Step {beat + 1} of {part.beats.length}. {beat === last ? "That's the end of the animation." : paused ? "Paused." : "Playing on its own; step through by hand to pause."}
-      </p>
+      <p className="thread-hint">{stepHint(beat, part.beats.length, paused)}</p>
     </div>
   );
 }
@@ -298,6 +379,7 @@ function PartCard({ part, step, state }: { part: Part; step: number; state: Play
         <StatementView statement={statement} key={i} />
       ))}
       {part.kind === "scene" && <SceneControls part={part} state={state} />}
+      {part.kind === "code_animation" && <AnimationControls part={part} state={state} />}
       {part.kind === "click_case" && <CaseControls part={part} outcome={state.outcomes[part.id]} />}
       {part.kind === "multiple_choice" && <ChoiceControls part={part} outcome={state.outcomes[part.id]} />}
     </article>
@@ -399,7 +481,7 @@ function SummaryCard({ state }: { state: PlayerState }) {
       <ul className="thread-list thread-sources">
         {summary.sources.map((source, index) => (
           <li key={index}>
-            <SourceTag source={source} />
+            <SourceTag source={source} spelledOut />
           </li>
         ))}
       </ul>
@@ -426,7 +508,15 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
   const [text, setText] = useState("");
   const [notes, setNotes] = useState<File | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
   const blocked = (inSession && !onReply) || busy;
+  // The box is as tall as what is typed in it, up to the three lines its styles allow; past that it scrolls.
+  useLayoutEffect(() => {
+    const area = box.current;
+    if (!area) return;
+    area.style.height = "auto";
+    area.style.height = `${area.scrollHeight}px`;
+  }, [text]);
   const label = inSession
     ? onReply
       ? "Ask the tutor, or ask to go another way"
@@ -447,6 +537,12 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
     startSession(request, notes);
     setText("");
     setNotes(null);
+  };
+  // Enter sends, as it did when the box was one line; Shift+Enter starts a new line.
+  const sendOnEnter = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
   };
   const pick = (event: ChangeEvent<HTMLInputElement>) => {
     setNotes(event.target.files?.[0] ?? null);
@@ -478,7 +574,16 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
             <path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.8 8.8a1.8 1.8 0 0 1-2.6-2.6l8.1-8.1" />
           </svg>
         </button>
-        <input type="text" value={text} disabled={blocked} onChange={(event) => setText(event.target.value)} placeholder={label} aria-label={label} />
+        <textarea
+          ref={box}
+          rows={1}
+          value={text}
+          disabled={blocked}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={sendOnEnter}
+          placeholder={label}
+          aria-label={label}
+        />
         <button type="submit" className="composer-send" disabled={blocked || text.trim() === ""} aria-label={onReply ? "Send" : "Start the session"}>
           <svg
             viewBox="0 0 24 24"

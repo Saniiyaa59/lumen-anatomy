@@ -30,6 +30,8 @@ export const SELECTED_COLOR = 0xffc93c
 
 /** Tint for structures a session points out. */
 export const HIGHLIGHT_COLOR = 0x10ccec
+/** What everything else is washed towards while a part points structures out in their own colors. */
+export const RECEDED_COLOR = 0xd5dae4
 /** Tint for structures a scene sets against the ones it points out. */
 export const COMPARE_COLOR = 0xc77dff
 /** Tints for the blood a scene says a structure carries: brighter than the atlas colors, so they read as marked. */
@@ -47,6 +49,16 @@ export const PULSE_POOR_COLOR = 0xc4d2ff
 /** The right place once a case is answered, and a wrong click. */
 export const CORRECT_COLOR = 0x4ade80
 export const WRONG_COLOR = 0xff5a5a
+
+/**
+ * A pulse's color on a vessel drawn in its own color: the pale color of the blood the
+ * vessel carries, as on a vessel a scene tints. The atlas colors say which: red or blue.
+ */
+export function pulseColorOn(structure: Structure | undefined): number {
+  if (structure === undefined) return PULSE_COLOR
+  const color = baseColor(structure)
+  return ((color >> 16) & 0xff) >= (color & 0xff) ? PULSE_RICH_COLOR : PULSE_POOR_COLOR
+}
 
 export function baseColor(structure: Structure): number {
   const group = ancestors(structure.id).find((id) => id in GROUP_COLORS)

@@ -20,7 +20,8 @@ from app.articles import get_articles
 from app.llm import LLMError, Usage
 from app.main import app
 from app.region import get_region
-from app.session_schemas import ClickAnswer, ClickCase, Demonstration
+from app.animation_guide import MAX_AGENT_CODE_CHARS
+from app.session_schemas import ClickAnswer, ClickCase, CodeAnimation, Demonstration
 
 region = get_region()
 articles = get_articles()
@@ -68,13 +69,26 @@ def case_draft():
     }
 
 
+def own(text):
+    """A statement the agent wrote from its own knowledge."""
+    return {"text": text, "source": {"type": "tutor"}}
+
+
+# Enough of these with one quoted statement to make a part's notes.
+OWN_NOTES = [
+    own("It arises from the right aortic sinus, just above the aortic valve."),
+    own("It supplies the right atrium, most of the right ventricle and, in most people, the atrioventricular node."),
+]
+RCA_STATEMENT_DRAFT = {"text": "The right coronary artery runs down the right coronary sulcus.", "source": {"type": "atlas", "article": "Right coronary artery", "quote": RCA_QUOTE}}
+
+
 def demo_draft(title="Where the right coronary artery runs"):
     return {
         "title": title,
         "view": {"look_at": [RCA], "side": "anterior"},
         "hide": [],
         "highlight": [RCA],
-        "statements": [{"text": "The right coronary artery runs down the right coronary sulcus.", "source": {"type": "atlas", "article": "Right coronary artery", "quote": RCA_QUOTE}}],
+        "statements": [RCA_STATEMENT_DRAFT, *OWN_NOTES],
     }
 
 
@@ -243,6 +257,38 @@ def test_a_sound_case_is_accepted_and_finished_off_by_code():
     assert part.feedback.near_misses[0].statement.source.type == "model"
 
 
+def test_a_statement_from_the_tutors_own_knowledge_is_accepted_and_marked_as_such():
+    draft = case_draft()
+    draft["feedback"]["wrong"] = {"text": "Not there. A blocked artery starves the muscle beyond it of oxygen.", "source": {"type": "tutor"}}
+    agent, _ = agent_with(submit_click_case=[reply(call("submit_click_case", **draft))])
+    part = agent.build(Brief(request="x"), CASE_ITEM)
+
+    assert part.feedback.wrong.source.model_dump() == {"type": "tutor"}
+    # The summary's sources are collected by code, so an unchecked statement can't go unlisted.
+    assert {"type": "tutor"} in [source.model_dump() for source in sources_used([part])]
+    # The agent is told it may do this, and what it may not use it for.
+    assert "tutor: what you know of anatomy" in agent.system and "It may not give a length" in agent.system
+
+
+def test_a_part_with_a_caption_for_notes_is_sent_back_for_more():
+    thin = {**demo_draft(), "statements": [RCA_STATEMENT_DRAFT]}
+    long = {**demo_draft(), "statements": [RCA_STATEMENT_DRAFT, *[own(f"Fact number {n} about the artery.") for n in range(6)]]}
+    agent, llm = agent_with(submit_demonstration=[reply(call("submit_demonstration", **thin)), reply(call("submit_demonstration", **long)), reply(call("submit_demonstration", **demo_draft()))])
+    part = agent.build(Brief(request="x"), DEMO_ITEM)
+
+    assert [statement.source.type for statement in part.statements] == ["atlas", "tutor", "tutor"]
+    # The last request holds the whole exchange: what was sent back after each hand-in that failed.
+    exchange = [m for stage, m in llm.asked if stage == "submit_demonstration"][-1]
+    sent_back = [m["content"][0]["content"] for m in exchange[1:] if m["role"] == "user"]
+    assert "part.statements: there are 1; give 3 to 6" in sent_back[0] and "source type tutor" in sent_back[0]
+    assert "part.statements: there are 7; give 3 to 6" in sent_back[1]
+    # The agent is told what makes notes rich, and that a line of summary is not enough.
+    assert "has 3 to 6 statements" in agent.system and "A high-level line" in agent.system
+    # A case and a question tell their story in their own fields, so they are not held to this.
+    case, _ = agent_with(submit_click_case=[reply(call("submit_click_case", **case_draft()))])
+    assert case.build(Brief(request="x"), CASE_ITEM).statements == []
+
+
 @pytest.mark.parametrize(
     ("spoil", "reason"),
     [
@@ -250,7 +296,9 @@ def test_a_sound_case_is_accepted_and_finished_off_by_code():
         (lambda d: d["feedback"]["correct"].update(source={"type": "atlas", "article": "Septal arteries", "quote": SEPTAL_QUOTE}), "is not an article"),
         (lambda d: d["feedback"]["correct"].update(source=lad_source("Septals")), "full sentence"),
         (lambda d: d["feedback"]["wrong"].update(source={"type": "notes", "fact": 3}), "no notes fact"),
-        (lambda d: d["feedback"]["wrong"].update(source={"type": "memory"}), "atlas, notes or model"),
+        (lambda d: d["feedback"]["wrong"].update(source={"type": "memory"}), "atlas, notes, model or tutor"),
+        # What the tutor says from its own knowledge is not checked, so it may not carry a length.
+        (lambda d: d["feedback"]["wrong"].update(text="Not there. The first septal branch leaves about 46 mm along.", source={"type": "tutor"}), "gives a length"),
         (lambda d: d.update(hide=["spleen"]), '"spleen" is not a structure or a group'),
         (lambda d: d["answer"]["regions"][0].update(piece="lad.0"), "not a centre-line piece"),
         (lambda d: d["feedback"]["near_misses"][0]["regions"][0].update(to=0.6), "is not a stretch of the piece"),
@@ -325,7 +373,7 @@ def test_a_pulse_and_a_slider_are_checked_too():
         "hide": ["left_atrium", "pulmonary_trunk", "cardiac_veins"],
         "from": {"piece": f"{LCA}.0", "at": 0},
         "to": None,
-        "statements": [],
+        "statements": [RCA_STATEMENT_DRAFT, *OWN_NOTES],
     }
     backwards = {**pulse, "from": {"piece": f"{LAD}.0", "at": 0.05}, "to": {"piece": f"{LCA}.0", "at": 0.01}}
     slider = {
@@ -335,7 +383,7 @@ def test_a_pulse_and_a_slider_are_checked_too():
         "track": {"piece": f"{LAD}.0", "from": 0, "to": 0.1145},
         "start_at": 0.08,
         "zones": [{"regions": [{"piece": f"{LAD}.0", "from": 0, "to": 0.0465}], "statement": {"text": "No branch has left yet.", "source": {"type": "model"}}}],
-        "statements": [],
+        "statements": [RCA_STATEMENT_DRAFT, *OWN_NOTES],
     }
     agent, llm = agent_with(
         submit_pulse=[reply(call("submit_pulse", **backwards)), reply(call("submit_pulse", **pulse))],
@@ -396,7 +444,7 @@ def test_notes_with_nothing_relevant_give_no_facts():
 
 def test_a_statement_can_rest_on_a_notes_fact_and_carries_its_file_and_page():
     draft = demo_draft()
-    draft["statements"] = [{"text": "Your notes call the LAD the widow maker.", "source": {"type": "notes", "fact": 1}}]
+    draft["statements"] = [{"text": "Your notes call the LAD the widow maker.", "source": {"type": "notes", "fact": 1}}, *OWN_NOTES]
     agent, _ = agent_with(submit_demonstration=[reply(call("submit_demonstration", **draft))])
     brief = Brief(request="x", facts=[NoteFact(1, "The LAD is called the widow maker.", "lecture_07.pdf", 3, "LAD = widow maker")])
     part = agent.build(brief, DEMO_ITEM)
@@ -508,7 +556,7 @@ def test_a_session_built_by_the_agent_runs_through_the_requests(scripted_session
 
     summary = client.post(f"/api/sessions/{session_id}/finish").json()
     assert summary["shaky"] == ["Placing a blockage"]
-    assert {source["type"] for source in summary["sources"]} == {"atlas", "model"}
+    assert {source["type"] for source in summary["sources"]} == {"atlas", "model", "tutor"}  # the demonstrations carry notes from the tutor's own knowledge
 
     state = client.get(f"/api/sessions/{session_id}").json()
     assert (state["source"], state["parts_sent"], state["finished"], state["dropped"]) == ("agent", 3, True, [])
@@ -831,3 +879,241 @@ def test_exploring_with_no_request_costs_nothing_until_the_student_asks(scripted
     asked = client.post(f"/api/sessions/{opened['session_id']}/chat", json={"text": "what is this?", "selected": [RCA]}).json()
     assert asked["point_to"] == [RCA]
     assert "opened the model to explore" in llm.asked[0][1][0]["content"]
+
+
+# Code animations
+
+ANIMATION_ITEM = PlannedPart("p3-flow", "Watch: blood through the right side", "code_animation", "Follow the blood from the veins to the lungs.")
+ANIMATION_CODE = "return { enter(step) { lumen.label(step ? 'right_ventricle' : 'right_atrium'); }, update(t, dt) {} };"
+ANIMATION_PLAN = {
+    "can_show": ["Blood passing through the right side of the heart"],
+    "words_only": [],
+    "parts": [
+        {"title": "Watch: blood through the right side", "kind": "code_animation", "intent": "Follow the blood."},
+        {"title": "Where the right coronary artery runs", "kind": "demonstration", "intent": "Show its course."},
+    ],
+}
+
+
+def animation_draft(code=ANIMATION_CODE):
+    return {
+        "title": "Blood through the right side",
+        "view": {"look_at": ["right_atrium", "right_ventricle"]},
+        "hide": [],
+        "statements": [],
+        "steps": [
+            {"title": "Into the atrium", "statements": [copy.deepcopy(RCA_STATEMENT_DRAFT)], "seconds": 6},
+            {"title": "Into the ventricle", "statements": [own("The tricuspid valve opens as the ventricle relaxes.")], "seconds": 8},
+        ],
+        "code": code,
+    }
+
+
+class Trials:
+    """Stands in for running the code in Node: answers with what it is told to find, and remembers what it was given."""
+
+    def __init__(self, *found):
+        self.found = list(found)  # what each trial in turn reports; once these run out, nothing
+        self.ran = []
+
+    def __call__(self, code, seconds, tried_region):
+        self.ran.append((code, list(seconds)))
+        assert tried_region is region
+        return self.found.pop(0) if self.found else []
+
+
+def animator(trials, **replies):
+    llm = Scripted(**replies)
+    return Agent(llm, region, articles, Usage(), trial=trials), llm
+
+
+def test_an_animation_is_tried_out_before_it_is_accepted():
+    trials = Trials()
+    agent, llm = animator(trials, submit_code_animation=[reply(call("submit_code_animation", **animation_draft()))])
+    part = agent.build(Brief(request="x"), ANIMATION_ITEM)
+
+    assert isinstance(part, CodeAnimation)
+    assert (part.id, part.title, part.code) == ("p3-flow", "Watch: blood through the right side", ANIMATION_CODE)
+    assert trials.ran == [(ANIMATION_CODE, [6, 8])]
+    # What its steps say is checked like any statement: the quote was found and the link filled in.
+    assert part.steps[0].statements[0].source.url == "https://en.wikipedia.org/wiki/Right_coronary_artery"
+    assert part.steps[1].statements[0].source.type == "tutor"
+    assert {source.type for source in sources_used([part])} == {"atlas", "tutor"}
+    # How to write one is given with this task only, not in the instructions every request carries.
+    task = llm.asked[0][1][0]["content"]
+    assert "# Writing a code animation" in task and "lumen.centerline(" in task
+    assert "# Writing a code animation" not in agent.system and "code_animation: an animation you program" in agent.system
+
+
+def test_other_kinds_of_part_are_not_told_how_to_write_an_animation():
+    trials = Trials()
+    agent, llm = animator(trials, submit_demonstration=[reply(call("submit_demonstration", **demo_draft()))])
+    agent.build(Brief(request="x"), DEMO_ITEM)
+    assert "# Writing a code animation" not in llm.asked[0][1][0]["content"]
+    assert trials.ran == []
+
+
+def test_what_the_trial_finds_is_sent_back_and_the_fixed_code_is_tried_again():
+    trials = Trials(['The code failed on entering step 2: lumen.label: "right_ventricel" is not a structure or a group on this model'])
+    fixed = ANIMATION_CODE.replace("{} }", "{ lumen.scale('right_atrium', 0.95); } }")
+    broken = ANIMATION_CODE.replace("right_ventricle", "right_ventricel")
+    agent, llm = animator(
+        trials,
+        submit_code_animation=[reply(call("submit_code_animation", **animation_draft(broken))), reply(call("submit_code_animation", **animation_draft(fixed)))],
+    )
+    part = agent.build(Brief(request="x"), ANIMATION_ITEM)
+
+    assert part.code == fixed and [code for code, _ in trials.ran] == [broken, fixed]
+    sent_back = llm.last_results("submit_code_animation")[0]
+    assert sent_back["is_error"] is True
+    assert 'part.code: The code failed on entering step 2: lumen.label: "right_ventricel" is not a structure' in sent_back["content"]
+    assert agent.usage.timings[0]["did"].startswith("submit_code_animation rejected: part.code: The code failed on entering step 2")
+
+
+def test_an_animation_that_could_not_be_tried_is_let_through():
+    trials = Trials(None)  # no Node on this machine
+    agent, _ = animator(trials, submit_code_animation=[reply(call("submit_code_animation", **animation_draft()))])
+    assert agent.build(Brief(request="x"), ANIMATION_ITEM).code == ANIMATION_CODE
+
+
+@pytest.mark.parametrize(
+    "spoil, reason",
+    [
+        (lambda d: d.update(code="fetch('https://example.com'); " + ANIMATION_CODE), "part.code: uses fetch, which an animation may not"),
+        (lambda d: d.update(code=ANIMATION_CODE + "//" + "x" * MAX_AGENT_CODE_CHARS), "characters long; keep it under 16,000"),
+        (lambda d: d.update(code=""), "part.code: String should have at least 1 character"),
+        (lambda d: d.update(steps=d["steps"][:1]), "part.steps: List should have at least 2 items"),
+        (lambda d: d["steps"][1].update(statements=[]), "part.steps.1.statements: List should have at least 1 item"),
+        (lambda d: d["steps"][1].update(seconds=90), "part.steps.1.seconds: Input should be less than or equal to 30"),
+        (lambda d: d["steps"][0]["statements"][0].update(source={"type": "atlas", "article": "Right coronary artery", "quote": "The heart is a pump with four chambers."}), "part.steps[0].statements[0].source.quote: this is not in"),
+        (lambda d: d["steps"][1]["statements"][0].update(text="The valve ring is about 30 mm across."), "part.steps[1].statements[0].text: gives a length"),
+        (lambda d: d["view"].update(look_at=["spleen"]), '"spleen" is not a structure'),
+    ],
+)
+def test_an_animation_with_a_fault_that_reading_finds_is_sent_back_without_being_run(spoil, reason):
+    flawed = animation_draft()
+    spoil(flawed)
+    trials = Trials()
+    agent, llm = animator(trials, submit_code_animation=[reply(call("submit_code_animation", **flawed)), reply(call("submit_code_animation", **animation_draft()))])
+    agent.build(Brief(request="x"), ANIMATION_ITEM)
+    assert reason in llm.last_results("submit_code_animation")[0]["content"]
+    assert len(trials.ran) == 1  # only the sound one was run
+
+
+def test_code_that_never_passes_its_trial_is_given_up_on():
+    trials = Trials(*(["The code failed 0.5 s into step 1: boom"] for _ in range(MAX_HAND_INS)))
+    agent, llm = animator(trials, submit_code_animation=[reply(call("submit_code_animation", **animation_draft())) for _ in range(MAX_HAND_INS)])
+    with pytest.raises(AgentError, match="boom"):
+        agent.build(Brief(request="x"), ANIMATION_ITEM)
+    assert len(llm.asked) == len(trials.ran) == MAX_HAND_INS
+
+
+def test_a_plan_may_hold_one_animation_and_no_more():
+    two = {**ANIMATION_PLAN, "parts": [ANIMATION_PLAN["parts"][0], {**ANIMATION_PLAN["parts"][0], "title": "Watch: the left side"}]}
+    agent, llm = agent_with(submit_plan=[reply(call("submit_plan", **two)), reply(call("submit_plan", **ANIMATION_PLAN))])
+    brief = Brief(request="How does blood get through the heart?")
+    agent.plan(brief)
+    assert [item.kind for item in brief.plan] == ["code_animation", "demonstration"]
+    assert "there are 2 code animations; plan at most 1" in llm.last_results("submit_plan")[0]["content"]
+
+
+def test_later_parts_are_told_what_an_animations_steps_said():
+    trials = Trials()
+    agent, llm = animator(
+        trials,
+        submit_code_animation=[reply(call("submit_code_animation", **animation_draft()))],
+        submit_demonstration=[reply(call("submit_demonstration", **demo_draft()))],
+    )
+    brief = Brief(request="x")
+    brief.built.append(agent.build(brief, ANIMATION_ITEM))
+    agent.build(brief, DEMO_ITEM)
+    assert "The tricuspid valve opens as the ventricle relaxes." in llm.asked[1][1][0]["content"]
+
+
+def test_an_animation_that_stopped_in_the_browser_is_rewritten_from_what_the_browser_said():
+    trials = Trials()
+    fixed = ANIMATION_CODE.replace("{} }", "{ lumen.scale('right_atrium', 0.95); } }")
+    agent, llm = animator(trials, submit_code_animation=[reply(call("submit_code_animation", **animation_draft())), reply(call("submit_code_animation", **animation_draft(fixed)))])
+    brief = Brief(request="x")
+    part = agent.build(brief, ANIMATION_ITEM)
+    repaired = agent.repair(brief, part, "TypeError: Cannot read properties of undefined (reading 'toArray')")
+
+    assert (repaired.id, repaired.title, repaired.code) == (part.id, part.title, fixed)
+    task = llm.asked[1][1][0]["content"]
+    assert "Cannot read properties of undefined (reading 'toArray')" in task
+    assert ANIMATION_CODE in task and "1. Into the ventricle (8 s)" in task and "# Writing a code animation" in task
+    assert [code for code, _ in trials.ran] == [ANIMATION_CODE, fixed]
+    assert agent.usage.timings[-1]["stage"] == "repair p3-flow"
+
+
+def animated_session(monkeypatch, trials, demonstrations=1, **replies):
+    """A session from the agent whose plan opens with an animation. Returns its id and the animation as the browser got it."""
+    demos = [reply(call("submit_demonstration", **demo_draft())) for _ in range(demonstrations)]
+    llm = Scripted(submit_plan=[reply(call("submit_plan", **ANIMATION_PLAN))], submit_demonstration=demos, **replies)
+    monkeypatch.setattr(sessions.settings, "session_source", "agent")
+    monkeypatch.setattr(sessions, "make_agent", lambda usage: Agent(llm, region, articles, usage, trial=trials))
+    session_id = client.post("/api/sessions", json={"request": "How does blood get through the right side of the heart?"}).json()["session_id"]
+    part = client.post(f"/api/sessions/{session_id}/next").json()["part"]
+    assert part["kind"] == "code_animation" and [step["title"] for step in part["steps"]] == ["Into the atrium", "Into the ventricle"]
+    return session_id, part
+
+
+def test_the_browser_can_have_a_stopped_animation_rewritten_once(monkeypatch):
+    fixed = ANIMATION_CODE.replace("{} }", "{ lumen.scale('right_atrium', 0.95); } }")
+    # Two demonstrations: the one being built ahead is lost when the session is loaded from the store, and built again.
+    session_id, part = animated_session(
+        monkeypatch, Trials(), demonstrations=2, submit_code_animation=[reply(call("submit_code_animation", **animation_draft())), reply(call("submit_code_animation", **animation_draft(fixed)))]
+    )
+    url = f"/api/sessions/{session_id}/parts/{part['id']}/repair"
+
+    rewritten = client.post(url, json={"error": "lumen.note: at most 6 notes can show at once"})
+    assert rewritten.status_code == 200
+    assert rewritten.json()["part"] == {**part, "code": fixed}
+    # It gets one go: a second failure is the student's to read.
+    again = client.post(url, json={"error": "still wrong"})
+    assert again.status_code == 409 and "already rewritten this animation once" in again.json()["detail"]
+    # The session carries on from the rewritten part, and survives being loaded from the store.
+    sessions._sessions.pop(session_id)
+    assert client.post(url, json={"error": "still wrong"}).status_code == 409
+    assert client.post(f"/api/sessions/{session_id}/next").json()["part"]["kind"] == "demonstration"
+    assert client.get(f"/api/sessions/{session_id}").json()["parts_sent"] == 2
+
+
+def test_a_rewrite_that_fails_is_reported_and_not_tried_again(monkeypatch):
+    trials = Trials([], *(["The code failed 0.5 s into step 1: boom"] for _ in range(MAX_HAND_INS)))
+    replies = [reply(call("submit_code_animation", **animation_draft())) for _ in range(1 + MAX_HAND_INS)]
+    session_id, part = animated_session(monkeypatch, trials, submit_code_animation=replies)
+    url = f"/api/sessions/{session_id}/parts/{part['id']}/repair"
+
+    failed = client.post(url, json={"error": "boom"})
+    assert failed.status_code == 502 and "boom" in failed.json()["detail"]
+    assert client.post(url, json={"error": "boom"}).status_code == 409
+
+
+def test_only_an_animation_the_agent_wrote_can_be_rewritten(monkeypatch):
+    session_id, _ = animated_session(monkeypatch, Trials(), submit_code_animation=[reply(call("submit_code_animation", **animation_draft()))])
+    demo = client.post(f"/api/sessions/{session_id}/next").json()["part"]
+    assert client.post(f"/api/sessions/{session_id}/parts/{demo['id']}/repair", json={"error": "x"}).status_code == 409
+    assert client.post(f"/api/sessions/{session_id}/parts/nothing/repair", json={"error": "x"}).status_code == 409
+    assert client.post(f"/api/sessions/{session_id}/parts/{demo['id']}/repair", json={"error": ""}).status_code == 422
+
+    monkeypatch.setattr(sessions.settings, "session_source", "sample")
+    sample_id = client.post("/api/sessions", json={"request": "x"}).json()["session_id"]
+    refused = client.post(f"/api/sessions/{sample_id}/parts/right-heart-flow/repair", json={"error": "x"})
+    assert refused.status_code == 409 and "written by hand" in refused.json()["detail"]
+
+
+def test_a_reply_that_is_thrown_away_is_still_counted():
+    """Claude answered, the reply was cut off, and it was paid for: the session's usage must say so."""
+
+    class CutOff:
+        def ask(self, *, system, messages, tools=None):
+            error = LLMError("Claude ran out of room before finishing its reply.")
+            error.usage = SimpleNamespace(input_tokens=10, output_tokens=40_000, cache_read_input_tokens=5, cache_creation_input_tokens=0)
+            raise error
+
+    usage = Usage()
+    agent = Agent(CutOff(), get_region(), get_articles(), usage)
+    with pytest.raises(LLMError):
+        agent._ask([{"role": "user", "content": "x"}])
+    assert (usage.calls, usage.output_tokens, usage.input_tokens, usage.cache_read_tokens) == (1, 40_000, 10, 5)

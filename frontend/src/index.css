@@ -463,6 +463,30 @@ body,
   opacity: 1;
 }
 
+/* The name of a structure a part is pointing out: a pill, so it stands apart from the other names. */
+.scene-label.is-pointed {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--on-accent);
+  text-shadow: none;
+  background: var(--accent);
+}
+
+.scene-labels polyline.is-pointed {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.scene-labels circle.is-pointed {
+  fill: var(--accent);
+}
+
+.scene-labels polyline.is-pointed.is-shown,
+.scene-labels circle.is-pointed.is-shown {
+  opacity: 1;
+}
+
 .viewer-message {
   position: absolute;
   top: 50%;

@@ -92,6 +92,22 @@ def test_articles_can_be_read_from_any_file(tmp_path):
 # Checking a session against the model
 
 
+def test_a_code_animation_is_checked_like_any_part_but_its_code_is_not_read():
+    assert SAMPLE["parts"][3]["kind"] == "code_animation"
+    assert check_session(changed(lambda s: s["parts"][3]["view"].update(look_at=["spleen"])), region) == [
+        'session.parts[3].view.look_at[0]: "spleen" is not a structure in this region'
+    ]
+    # What its steps say is checked like any other statement.
+    invented = changed(lambda s: s["parts"][3]["steps"][0]["statements"][0]["source"].update(article="Vena cava of the heart"))
+    assert check_session(invented, region, articles) == [
+        'session.parts[3].steps[0].statements[0].source.article: "Vena cava of the heart" is not an article in the atlas'
+    ]
+    # It may open with nothing to read: the steps carry the reading.
+    assert check_session(changed(lambda s: s["parts"][3].update(statements=[])), region, articles) == []
+    # A structure the code names is only found out to be wrong when the code is run.
+    assert check_session(changed(lambda s: s["parts"][3].update(code='lumen.tint("spleen", 0xff0000); return () => {};')), region, articles) == []
+
+
 def test_the_sample_refers_only_to_real_things():
     assert check_session(load_sample(), region, articles) == []
     assert [check_part(part, region, articles) for part in load_sample().parts] == [[]] * len(load_sample().parts)
@@ -116,10 +132,10 @@ def test_check_names_a_piece_that_does_not_exist_and_a_distance_off_its_piece():
     missing = changed(lambda s: s["parts"][1]["from"].update(piece="left_coronary_artery.7"))
     assert check_session(missing, region) == ['session.parts[1].from.piece: "left_coronary_artery.7" is not a centre-line piece in this region']
 
-    too_far = changed(lambda s: s["parts"][3]["track"].update(to=0.5))
+    too_far = changed(lambda s: s["parts"][4]["track"].update(to=0.5))
     problems = check_session(too_far, region)
     assert len(problems) == 1
-    assert problems[0].startswith("session.parts[3].track: from 0.0 to 0.5 is not a stretch of the piece")
+    assert problems[0].startswith("session.parts[4].track: from 0.0 to 0.5 is not a stretch of the piece")
 
 
 def test_check_refuses_a_pulse_that_would_run_back_toward_the_trunk():
@@ -150,14 +166,14 @@ def test_check_catches_an_article_that_does_not_exist_or_a_link_that_is_not_its_
 
 def test_check_lists_every_problem_and_covers_feedback_zones_and_the_summary():
     def several(s):
-        s["parts"][3]["zones"][0]["regions"][0]["piece"] = "nowhere.0"
-        s["parts"][4]["feedback"]["near_misses"][2]["structures"] = ["spleen"]
+        s["parts"][4]["zones"][0]["regions"][0]["piece"] = "nowhere.0"
+        s["parts"][5]["feedback"]["near_misses"][2]["structures"] = ["spleen"]
         s["summary"]["sources"][0]["article"] = "Nothing"
 
     problems = check_session(changed(several), region, articles)
     assert [p.split(":")[0] for p in problems] == [
-        "session.parts[3].zones[0].regions[0].piece",
-        "session.parts[4].feedback.near_misses[2].structures[0]",
+        "session.parts[4].zones[0].regions[0].piece",
+        "session.parts[5].feedback.near_misses[2].structures[0]",
         "session.summary.sources[0].article",
     ]
 

@@ -4,6 +4,7 @@ Everything else asks through `LLM.ask`, so tests can pass a stand-in that
 replays scripted replies and no test ever spends money or needs a key.
 """
 
+import json
 import logging
 import os
 import threading
@@ -18,7 +19,10 @@ from app.config import settings
 log = logging.getLogger("uvicorn.error")
 
 DEFAULT_MODEL = "claude-opus-5-5"
-MAX_TOKENS = 16000
+# Room for one reply, the model's own reasoning included. An animation is the big one: the
+# first the agent wrote used 15,200 tokens, and the next was cut off at 21,000 and lost. Above
+# about 21,300 the SDK refuses a request that is not streamed, so requests are streamed.
+MAX_TOKENS = 40000
 # Lets the API hand a request it declines for safety reasons to another model
 # instead of failing; a tutor on anatomy should rarely need it.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -26,6 +30,9 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 class LLMError(Exception):
     """A request to Claude failed. The message is fit to show the student."""
+
+    # What the request used, when Claude replied before it failed: a reply that is thrown away is paid for all the same.
+    usage: Any = None
 
 
 # Part builders run on their own threads and share one session's Usage.
@@ -125,7 +132,9 @@ class ClaudeLLM:
         if tools:
             request["tools"] = tools
         try:
-            response = self.client.beta.messages.create(**request)
+            # Streamed so that a long reply does not hit the time limit of a single read; only the whole message is used.
+            with self.client.beta.messages.stream(**request) as stream:
+                response = stream.get_final_message()
         except anthropic.AuthenticationError:
             raise LLMError("The Anthropic API key was not accepted. Check ANTHROPIC_API_KEY in .env.") from None
         except anthropic.RateLimitError:
@@ -137,5 +146,21 @@ class ClaudeLLM:
         if response.stop_reason == "refusal":
             raise LLMError("Claude declined this request.")
         if response.stop_reason == "max_tokens":
-            raise LLMError("Claude ran out of room before finishing its reply.")
+            log.warning("Claude's reply was cut off at %s tokens and is lost. It held: %s", f"{MAX_TOKENS:,}", _sizes(response))
+            error = LLMError("Claude ran out of room before finishing its reply.")
+            error.usage = response.usage
+            raise error
         return response
+
+
+def _sizes(response: Any) -> str:
+    """What a reply is made of, as characters per block, to see what filled a reply that was cut off."""
+    sizes = []
+    for block in getattr(response, "content", None) or []:
+        kind = getattr(block, "type", "?")
+        if kind == "tool_use":
+            held = len(json.dumps(getattr(block, "input", None) or {}))
+        else:
+            held = len(getattr(block, "thinking", None) or getattr(block, "text", None) or "")
+        sizes.append(f"{kind} {held:,} chars")
+    return ", ".join(sizes) or "nothing"

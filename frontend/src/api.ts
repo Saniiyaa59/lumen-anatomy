@@ -109,6 +109,11 @@ export function nextPart(sessionId: string): Promise<unknown> {
   return post(`/api/sessions/${sessionId}/next`)
 }
 
+/** Tell the backend that a part's animation stopped, and why. It answers with the part rewritten, or refuses if nothing can be done. */
+export function repairPart(sessionId: string, partId: string, error: string): Promise<unknown> {
+  return post(`/api/sessions/${sessionId}/parts/${encodeURIComponent(partId)}/repair`, { error: error.slice(0, 2000) })
+}
+
 export function sendAnswer(sessionId: string, answer: Answer): Promise<unknown> {
   return post(`/api/sessions/${sessionId}/answers`, answer)
 }

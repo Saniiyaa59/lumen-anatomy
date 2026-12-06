@@ -17,7 +17,7 @@ SESSION_FORMAT = "lumen.session/0.1"
 
 Text = Annotated[str, Field(min_length=1)]
 Link = Annotated[str, Field(pattern=r"^https?://")]
-PartKind = Literal["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene"]
+PartKind = Literal["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene", "code_animation"]
 
 
 class _Model(BaseModel):
@@ -51,7 +51,13 @@ class ModelSource(_Model):
     type: Literal["model"]
 
 
-Source = Annotated[NotesSource | AtlasSource | WebSource | ModelSource, Field(discriminator="type")]
+class TutorSource(_Model):
+    """Written by the tutor from what it knows of anatomy. Not checked against any text, and shown to the student as such."""
+
+    type: Literal["tutor"]
+
+
+Source = Annotated[NotesSource | AtlasSource | WebSource | ModelSource | TutorSource, Field(discriminator="type")]
 
 
 class Statement(_Model):
@@ -352,7 +358,41 @@ class Scene(_Part):
         return self
 
 
-Part = Annotated[Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice | Scene, Field(discriminator="kind")]
+MAX_CODE_CHARS = 40_000
+MIN_STEPS = 2
+MAX_STEPS = 12
+MAX_STEP_TITLE_CHARS = 60
+MAX_STEP_STATEMENTS = 4
+MIN_STEP_SECONDS = 2.0
+MAX_STEP_SECONDS = 30.0
+
+
+class AnimationStep(_Model):
+    """One step of a code animation: what the student reads while the code shows that step."""
+
+    title: str = Field(min_length=1, max_length=MAX_STEP_TITLE_CHARS)
+    statements: list[Statement] = Field(min_length=1, max_length=MAX_STEP_STATEMENTS)
+    seconds: float = Field(ge=MIN_STEP_SECONDS, le=MAX_STEP_SECONDS)  # how long it plays before the next, when playing on its own
+
+
+class CodeAnimation(_Part):
+    """An animation written as JavaScript, which the browser runs (frontend/src/session/animation.ts).
+
+    `code` is the body of a function that is given `lumen` and `THREE` and returns what
+    to call on every frame and on every change of step; docs/session_format.md lists what
+    `lumen` offers. Unlike a scene it can't be checked by reading it: only its size is
+    checked here, and whether it runs is found out by running it. `view` and `hide` are
+    how the part opens. The student walks through `steps`, each with its own statements,
+    which are checked like any others; the part's own `statements` are an introduction
+    and may be empty.
+    """
+
+    kind: Literal["code_animation"]
+    code: str = Field(min_length=1, max_length=MAX_CODE_CHARS)
+    steps: list[AnimationStep] = Field(min_length=MIN_STEPS, max_length=MAX_STEPS)
+
+
+Part = Annotated[Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice | Scene | CodeAnimation, Field(discriminator="kind")]
 
 
 class PlanItem(_Model):
@@ -522,6 +562,16 @@ class NextReply(_Model):
     part: Part | None  # null once every part has been sent
     plan: list[PlanItem]
     done: bool
+
+
+class RepairRequest(_Model):
+    """A code animation stopped in the student's browser."""
+
+    error: str = Field(min_length=1, max_length=2000)  # what the browser's runner said
+
+
+class RepairReply(_Model):
+    part: Part  # the same part, its code rewritten
 
 
 class AnswerReply(_Model):

@@ -97,6 +97,7 @@ History is in the menu under "Lumen" in the top bar.
 Run with the backend started.
 
 - [ ] Typing a request and pressing Enter starts a session: what you typed appears as the message and as the title, and the line under the title ends "from the backend"
+- [ ] The box is one line tall, grows to two and then three lines as the text wraps, scrolls after that, and shrinks again when text is deleted; the attach and send buttons stay on the last line; Shift+Enter starts a new line
 - [ ] The paperclip opens a file picker for PDFs; the chosen file's name appears above the input with a × to remove it
 - [ ] "Next" briefly reads "Loading…" while a part is fetched, then the part opens; going Back and Next again does not fetch a part twice
 - [ ] After answering the case, `GET /api/sessions/{id}` (see the API docs page) lists each click with its attempt number and whether it was correct, and the notes' file name
@@ -116,31 +117,62 @@ These spend API credit. Set `SESSION_SOURCE=agent` and a key in `.env`, restart 
 - [ ] "What the model can and can't show" lists things specific to the request
 - [ ] Each part opens with what it is about in view; nothing it talks about is hidden behind another structure
 - [ ] Every statement has a source; opening an atlas link shows an article that says what the statement says
+- [ ] Each statement ends with its source as a pill on the same line (wrapping to the next only when it doesn't fit). A statement the tutor wrote from its own knowledge ends with an amber pill with an exclamation mark, "Unverified", and none of those gives a length in mm or cm
 - [ ] With notes attached, some statements read "Your notes: <file>, page N", and that page says so
 - [ ] A case's story does not name the answer, and only one place fits it
 - [ ] Answering a case wrongly once, then pressing Next, sometimes adds a part to the plan that addresses the mistake
 - [ ] The summary's "worth another look" reflects what was actually answered wrongly
 - [ ] `GET /api/sessions/{id}` shows `source: agent`, the number of requests to Claude, the tokens used, and any parts given up on
 
+### An animation written by the agent
+
+Ask for a process, such as "Show me how blood gets through the right side of the heart". An animation takes a few minutes to build.
+
+- [ ] The plan has one part headed "Generated animation" and no more than one
+- [ ] While it is built, the waiting line says "Trying the animation out, step by step" at some point
+- [ ] It opens with step 1 playing: something moves on the model, and the title and statements under the controls are that step's
+- [ ] Every step looks different on the model (what is named, captioned or brought out, and where the blood is), and matches what its statements say
+- [ ] Going back a step, and jumping with the dots, shows each step as it was the first time, with nothing left over from another step
+- [ ] Blood stays inside the vessels and chambers it is said to run through, and runs the right way
+- [ ] The backend's terminal shows each hand-in of the part: "submit_code_animation accepted", or "rejected: part.code: ..." with what the trial found, followed by another try
+- [ ] If the animation stops in the browser, the card says "The tutor is rewriting it" with every step's reading under it, and after a minute or so the animation plays; the terminal shows a "repair" stage
+
 ## Sample session
 
 - [ ] Starting a session (by the suggestion or by typing) shows the request as a message, then a Plan card, then part 1 as an open card
-- [ ] Part 1 looks down on the heart with the great vessels hidden, and the right coronary artery is tinted
+- [ ] Part 1 looks down on the heart with the great vessels hidden. The right coronary artery keeps its own red, and every other structure is washed out and see-through; clicking a washed-out structure brings it back solid, in the selection's yellow
+- [ ] In part 1 the names "Left coronary artery" and "Right coronary artery" are purple pills with purple leader lines, and the other names stay plain. The left one is named even though it sits behind washed-out structures
+- [ ] Outside a session, the aortic arch and the left coronary artery can be hovered and clicked like any other structure (they share a triangle list in the model file with the right pulmonary artery)
 - [ ] Every statement has a source under it; atlas sources are links that open the article
 - [ ] "Next" and "Back" move between parts; earlier parts stay in the thread as one-line cards, and clicking one reopens it
 - [ ] The input box is greyed out during a session and says asking mid-session isn't built yet
-- [ ] Part 2: a pale pulse runs from the top of the heart down both the anterior interventricular and the circumflex artery, pauses, and repeats
-- [ ] Part 3: dragging the slider moves a pale mark along the artery and greys everything beyond it, branches included; clicking the artery moves the mark there
-- [ ] Part 3: the boxed text under the slider changes when the mark crosses 47 mm
-- [ ] Part 4: labels and the hover name disappear while the case is waiting for a click
-- [ ] Part 4: clicking far down the artery gives "Not quite" with a reason, marks the click in red, and offers "Show me the answer"; the click does not select anything
-- [ ] Part 4: clicking the artery near its start gives "Correct", paints the right stretch green, and the labels come back
-- [ ] Part 4: "Show me the answer" paints the right stretch green without counting as correct
+- [ ] Part 2: the left coronary artery and its branches keep their own red and their names are purple pills, and every other structure is washed out and see-through, as in part 1. A pale pink pulse (not cyan) runs from the top of the heart down both the anterior interventricular and the circumflex artery, pauses, and repeats
+- [ ] Part 5: the anterior interventricular artery keeps its own red and every other structure is washed out and see-through, as in parts 1 and 2. Dragging the slider moves an amber mark along the artery and turns everything beyond it dark grey, branches included, which still stands apart from the pale washed-out heart; clicking the artery moves the mark there
+- [ ] Part 5: the boxed text under the slider changes when the mark crosses 47 mm
+- [ ] Part 6: labels and the hover name disappear while the case is waiting for a click
+- [ ] Part 6: clicking far down the artery gives "Not quite" with a reason, marks the click in red, and offers "Show me the answer"; the click does not select anything
+- [ ] Part 6: clicking the artery near its start gives "Correct", paints the right stretch green, and the labels come back
+- [ ] Part 6: "Show me the answer" paints the right stretch green without counting as correct
 - [ ] The summary lists the case as "correct on try N" (or "answer shown"), then what was solid, what to look at again, and the sources
 - [ ] Whatever a part hides shows as a crossed-out eye in the Structures panel, and clicking that eye brings the structure back
 - [ ] Reaching the summary resets the heart: everything is shown, nothing is painted or tinted, and the camera glides back to the starting front view
 - [ ] "Finish" or "New session" returns to the start screen and leaves the heart reset in the same way, whichever part was open
-- [ ] During parts 1 to 3, clicking a structure still selects it as usual
+- [ ] During parts 1 to 5, clicking a structure still selects it as usual
+
+## Code animation
+
+Part 4 of the sample session, from the backend or built in.
+
+- [ ] The part after the scene is headed "Generated animation": the heart turns see-through and the right side is tinted blue. Under the introduction are ‹, Pause, › and six dots, then "1 Two great veins bring the blood back" with its two statements
+- [ ] Step 1, seen from the right: dark blue dots run down the superior vena cava and up the inferior vena cava and stop at the right atrium. Both veins are named, with the captions "from the upper body" and "from the lower body"
+- [ ] Left alone it moves on by itself, about every ten seconds: 2 the atrium (dots reach the tricuspid valve), 3 "tricuspid valve" captioned (dots from the atrium into the ventricle), 4 "pulmonary valve" captioned (dots through the ventricle), 5 "to the lungs" (dots up the pulmonary trunk), 6 the whole path. Each step shows its own title and statements only, and the camera moves to it
+- [ ] In every step the right atrium squeezes a little, then the right ventricle, and the dots move fastest while the ventricle squeezes
+- [ ] ‹ and › go back and forward one step and pause it ("Paused." in the hint); the dots keep running on that step. A dot jumps to its step. "Play" carries on from there
+- [ ] On step 6 the middle button is "Replay", which goes back to step 1 and plays
+- [ ] The statements marked "Unverified" have the amber pill, and the summary's sources list it spelled out: "Tutor's own knowledge, not checked against a source"
+- [ ] Going to another part and coming back opens the animation on the step it was left on
+- [ ] "Next" or "Back" (the part's own) puts the heart back: solid, untinted, its own size, with no dots and no captions
+- [ ] The model can still be turned and zoomed while the animation plays
 
 ## Position on a vessel
 

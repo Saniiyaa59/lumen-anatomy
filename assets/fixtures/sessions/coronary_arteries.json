@@ -19,6 +19,7 @@
     { "part_id": "origins", "title": "Where the two coronary arteries start", "kind": "demonstration" },
     { "part_id": "left-divides", "title": "How the left coronary artery divides", "kind": "pulse" },
     { "part_id": "in-and-out", "title": "Watch: in through the arteries, out through the veins", "kind": "scene" },
+    { "part_id": "right-heart-flow", "title": "Watch: blood through the right side of the heart", "kind": "code_animation" },
     { "part_id": "block-the-lad", "title": "What a blockage cuts off", "kind": "damage_slider" },
     { "part_id": "case-septum", "title": "Case: find the blockage", "kind": "click_case" },
     { "part_id": "name-the-artery", "title": "Name the artery", "kind": "multiple_choice" }
@@ -147,6 +148,128 @@
           "seconds": 8
         }
       ]
+    },
+    {
+      "id": "right-heart-flow",
+      "kind": "code_animation",
+      "title": "Watch: blood through the right side of the heart",
+      "view": {
+        "look_at": [
+          "right_atrium",
+          "right_ventricle",
+          "pulmonary_trunk",
+          "superior_vena_cava"
+        ],
+        "side": "anterior"
+      },
+      "hide": [],
+      "statements": [
+        {
+          "text": "Follow blood through the right side of the heart, from the veins that bring it back to the artery that takes it to the lungs. Inside the chambers the path is drawn through their middles: it is a sketch, not a measurement.",
+          "source": {
+            "type": "tutor"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "title": "Two great veins bring the blood back",
+          "seconds": 9,
+          "statements": [
+            {
+              "text": "The superior vena cava returns deoxygenated blood from the upper half of the body to the right atrium. Blood from the lower half comes through the inferior vena cava.",
+              "source": {
+                "type": "atlas",
+                "article": "Superior vena cava",
+                "url": "https://en.wikipedia.org/wiki/Superior_vena_cava"
+              }
+            },
+            {
+              "text": "This blood has given up much of its oxygen to the tissues, which is why it is drawn in blue.",
+              "source": {
+                "type": "tutor"
+              }
+            }
+          ]
+        },
+        {
+          "title": "The right atrium collects it",
+          "seconds": 9,
+          "statements": [
+            {
+              "text": "The right atrium is a thin-walled collecting chamber. Blood from both venae cavae, and from the heart's own veins through the coronary sinus, pools here while the ventricle below is busy squeezing.",
+              "source": {
+                "type": "tutor"
+              }
+            }
+          ]
+        },
+        {
+          "title": "Through the tricuspid valve",
+          "seconds": 10,
+          "statements": [
+            {
+              "text": "Most of the filling is passive: when the ventricle relaxes, the tricuspid valve opens and blood falls through from the atrium. The right atrium then squeezes and tops up the right ventricle.",
+              "source": {
+                "type": "tutor"
+              }
+            }
+          ]
+        },
+        {
+          "title": "The right ventricle squeezes",
+          "seconds": 10,
+          "statements": [
+            {
+              "text": "The ventricle squeezes and pushes the blood out through the pulmonary valve. The rising pressure shuts the tricuspid valve behind it, so the blood cannot go back into the atrium.",
+              "source": {
+                "type": "tutor"
+              }
+            },
+            {
+              "text": "The pulmonary valve lies between the right ventricle and the pulmonary artery. It opens when the pressure in the right ventricle rises above the pressure in the pulmonary artery.",
+              "source": {
+                "type": "atlas",
+                "article": "Pulmonary valve",
+                "url": "https://en.wikipedia.org/wiki/Pulmonary_valve"
+              }
+            }
+          ]
+        },
+        {
+          "title": "Out to the lungs",
+          "seconds": 9,
+          "statements": [
+            {
+              "text": "The pulmonary trunk carries deoxygenated blood from the right side of the heart to the lungs.",
+              "source": {
+                "type": "atlas",
+                "article": "Pulmonary trunk",
+                "url": "https://en.wikipedia.org/wiki/Pulmonary_artery"
+              }
+            },
+            {
+              "text": "The trunk divides into a right and a left pulmonary artery, one for each lung. They are the only arteries in the adult that carry oxygen-poor blood.",
+              "source": {
+                "type": "tutor"
+              }
+            }
+          ]
+        },
+        {
+          "title": "The whole right side",
+          "seconds": 12,
+          "statements": [
+            {
+              "text": "In order: venae cavae, right atrium, tricuspid valve, right ventricle, pulmonary valve, pulmonary trunk. The lungs are close by and offer little resistance, so the right side works at low pressure and its wall is much thinner than the left ventricle's.",
+              "source": {
+                "type": "tutor"
+              }
+            }
+          ]
+        }
+      ],
+      "code": "// Blood through the right side of the heart, in six steps: in from the two venae cavae,\n// through the right atrium and the right ventricle, and out through the pulmonary trunk.\nconst V = (p) => new THREE.Vector3(p[0], p[1], p[2]);\nconst middle = (ids) => ids.reduce((sum, id) => sum.add(V(lumen.center(id))), new THREE.Vector3()).divideScalar(ids.length);\n// A vessel's centre line, turned so that it ends at the end nearer `target`.\nconst toward = (points, target) => (points[0].distanceTo(target) < points[points.length - 1].distanceTo(target) ? points.slice().reverse() : points);\nconst smooth = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };\n\nconst SVC = \"superior_vena_cava\";\nconst IVC = \"inferior_vena_cava_thoracic_part\";\nconst RIGHT_SIDE = [\"right_atrium\", \"right_ventricle\", \"pulmonary_trunk\", SVC, IVC, \"bifurcation_of_pulmonary_trunk\"];\nconst TRICUSPID = [\"inferior_leaflet_of_right_atrioventricular_valve\", \"septal_leaflet_of_right_atrioventricular_valve\"];\n\n// The look every step starts from. Walls see-through, so the blood inside shows; the\n// two valves on the way stay solid.\nlumen.opacity(lumen.structures, 0.1);\nlumen.opacity(RIGHT_SIDE, 0.25);\nlumen.opacity([...TRICUSPID, \"pulmonary_valve\"], 1);\nlumen.tint(RIGHT_SIDE, lumen.colors.oxygenPoor);\n\n// Where the blood goes. Vessels have measured centre lines; inside the chambers the\n// path is drawn through their middles, which is a sketch, not a measurement.\nconst atrium = V(lumen.center(\"right_atrium\"));\nconst ventricle = lumen.bounds(\"right_ventricle\");\nconst tricuspid = middle(TRICUSPID);\nconst pulmonaryValve = middle([\"anterior_semilunar_leaflet_of_pulmonary_valve\", \"left_semilunar_leaflet_of_pulmonary_valve\", \"right_semilunar_leaflet_of_pulmonary_valve\"]);\n// Down into the body of the ventricle, then up its outflow tract to the valve.\nconst inflow = V(ventricle.center).lerp(tricuspid, 0.35);\nconst low = V(ventricle.center).add(new THREE.Vector3(0, -0.22 * ventricle.size[1], 0.1 * ventricle.size[2]));\nconst outflow = low.clone().lerp(pulmonaryValve, 0.6);\nconst trunk = V(lumen.center(\"pulmonary_trunk\"));\nconst split = lumen.centerline(\"bifurcation_of_pulmonary_trunk\").map(V);\nconst out = [tricuspid, inflow, low, outflow, pulmonaryValve, trunk, ...toward(split, trunk).reverse()];\nconst lungs = out[out.length - 1];\n\nconst fromAbove = toward(lumen.centerline(SVC).map(V), atrium);\nconst fromBelow = toward(lumen.centerline(IVC).map(V), atrium);\n\n// How far along a curve, from 0 to 1, it passes nearest a point.\nconst along = (curve, point) => {\n  let best = 0;\n  let nearest = Infinity;\n  for (let i = 0; i <= 300; i++) {\n    const distance = curve.getPointAt(i / 300).distanceToSquared(point);\n    if (distance < nearest) { nearest = distance; best = i / 300; }\n  }\n  return best;\n};\n// One route for each vein. `marks` says how far along it each landmark is, so that a\n// step can show the blood on one stretch only.\nconst routes = [fromAbove, fromBelow].map((vein) => {\n  const curve = new THREE.CatmullRomCurve3([...vein, atrium, ...out], false, \"centripetal\");\n  return { curve, marks: { start: 0, atrium: along(curve, atrium), tricuspid: along(curve, tricuspid), low: along(curve, low), valve: along(curve, pulmonaryValve), end: 1 } };\n});\n\n// What each step shows: the stretch of the route that carries blood, what stands out,\n// what is named, and where the camera looks from.\nconst NOTES = { upper: [\"from the upper body\", fromAbove[0]], lower: [\"from the lower body\", fromBelow[0]], tricuspid: [\"tricuspid valve\", tricuspid], pulmonary: [\"pulmonary valve\", pulmonaryValve], lungs: [\"to the lungs\", lungs] };\nconst STEPS = [\n  { from: \"start\", to: \"atrium\", focus: [SVC, IVC], notes: [\"upper\", \"lower\"], look: [SVC, IVC, \"right_atrium\"], side: \"right\" },\n  { from: \"start\", to: \"tricuspid\", focus: [\"right_atrium\"], notes: [], look: [\"right_atrium\", SVC, IVC], side: \"right\" },\n  { from: \"atrium\", to: \"low\", focus: [\"right_atrium\", \"right_ventricle\"], notes: [\"tricuspid\"], look: [\"right_atrium\", \"right_ventricle\"], side: \"anterior\" },\n  { from: \"tricuspid\", to: \"valve\", focus: [\"right_ventricle\"], notes: [\"pulmonary\"], look: [\"right_ventricle\", \"pulmonary_trunk\"], side: \"anterior\" },\n  { from: \"valve\", to: \"end\", focus: [\"pulmonary_trunk\"], notes: [\"lungs\"], look: [\"pulmonary_trunk\", \"bifurcation_of_pulmonary_trunk\", \"right_ventricle\"], side: \"anterior\" },\n  { from: \"start\", to: \"end\", focus: [\"right_atrium\", \"right_ventricle\", \"pulmonary_trunk\"], notes: [\"upper\", \"lower\", \"lungs\"], look: RIGHT_SIDE, side: \"anterior\" },\n];\nconst showing = () => STEPS[Math.min(lumen.step, STEPS.length - 1)];\n\n// Each route carries its own blood: every dot has a place in the queue and sits a\n// little off the centre of the stream, so the stream has some width.\nconst PER_ROUTE = 90;\nconst RADIUS = 0.0013;\n// Darker than the walls, which carry the same blue, so the blood stands out against them.\nconst blood = lumen.dots(routes.length * PER_ROUTE, { color: new THREE.Color(lumen.colors.oxygenPoor).multiplyScalar(0.5), size: RADIUS });\nconst seats = [];\nfor (let i = 0; i < routes.length * PER_ROUTE; i++) {\n  const spread = new THREE.Vector3().randomDirection().multiplyScalar(0.004 * Math.cbrt(Math.random()));\n  seats.push({ route: routes[Math.floor(i / PER_ROUTE)], offset: ((i % PER_ROUTE) + Math.random() * 0.8) / PER_ROUTE, spread });\n}\n\nconst BEAT = 1.8; // seconds for one heartbeat, slowed down so it can be followed\nconst EDGE = 0.03; // how much of the route a dot takes to grow in or shrink away\nlet flow = 0;\nconst at = new THREE.Vector3();\n\nreturn {\n  enter() {\n    const step = showing();\n    lumen.opacity(step.focus, 0.5);\n    lumen.label(step.focus);\n    step.notes.forEach((name) => lumen.note(NOTES[name][0], NOTES[name][1].toArray()));\n    lumen.camera(step.look, step.side);\n  },\n  update(t, dt) {\n    const step = showing();\n    // One beat: the atrium squeezes first, then the ventricle, then both rest.\n    const phase = (t % BEAT) / BEAT;\n    const atrial = phase < 0.2 ? Math.sin((Math.PI * phase) / 0.2) : 0;\n    const ventricular = phase >= 0.25 && phase < 0.6 ? Math.sin((Math.PI * (phase - 0.25)) / 0.35) : 0;\n    lumen.scale(\"right_atrium\", 1 - 0.07 * atrial);\n    lumen.scale(\"right_ventricle\", 1 - 0.09 * ventricular);\n\n    // Blood moves in surges, fastest while the ventricle pushes it out.\n    flow += dt * (0.05 + 0.05 * atrial + 0.16 * ventricular);\n    // The blood of a new step fades in, so a change of step doesn't flash.\n    const arriving = smooth(0, 0.5, lumen.stepTime);\n    seats.forEach((seat, index) => {\n      const u = (seat.offset + flow) % 1;\n      const from = seat.route.marks[step.from];\n      const to = seat.route.marks[step.to];\n      if (u <= from || u >= to) return blood.hide(index);\n      seat.route.curve.getPointAt(u, at).add(seat.spread);\n      // A dot grows in at the start of the stretch and shrinks away at its end.\n      blood.place(index, [at.x, at.y, at.z], RADIUS * arriving * smooth(from, from + EDGE, u) * (1 - smooth(to - EDGE, to, u)));\n    });\n  },\n};\n"
     },
     {
       "id": "block-the-lad",
@@ -324,7 +447,11 @@
         "url": "https://en.wikipedia.org/wiki/Left_anterior_descending_artery"
       },
       { "type": "atlas", "article": "Coronary circulation", "url": "https://en.wikipedia.org/wiki/Coronary_circulation" },
-      { "type": "model" }
+      { "type": "atlas", "article": "Superior vena cava", "url": "https://en.wikipedia.org/wiki/Superior_vena_cava" },
+      { "type": "atlas", "article": "Pulmonary valve", "url": "https://en.wikipedia.org/wiki/Pulmonary_valve" },
+      { "type": "atlas", "article": "Pulmonary trunk", "url": "https://en.wikipedia.org/wiki/Pulmonary_artery" },
+      { "type": "model" },
+      { "type": "tutor" }
     ]
   }
 }

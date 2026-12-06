@@ -366,20 +366,57 @@
   margin-bottom: 0;
 }
 
+/* A statement's source: a pill at the end of its text, on the same line when it fits. */
 .source {
   display: inline-block;
-  margin-top: 3px;
-  font-size: 12px;
+  max-width: 100%;
+  margin-left: 2px;
+  padding: 1px 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--fill-1);
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* Said from the tutor's own knowledge: marked, so it is not taken for a checked fact. */
+.source-unchecked {
+  padding-left: 3px;
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent);
+  color: color-mix(in srgb, var(--warn) 60%, var(--text));
+}
+
+.source-bang {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--warn);
+  color: var(--on-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  vertical-align: 1px;
 }
 
 a.source {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--accent);
   text-decoration: none;
 }
 
 a.source:hover {
-  text-decoration: underline;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .thread-task {
@@ -412,11 +449,15 @@ a.source:hover {
   accent-color: var(--damage);
 }
 
-/* A scene's step controls: back, play or pause, next, and a dot per step. */
+/*
+ * The step controls of a scene or a code animation: back, play or pause, next, and a
+ * dot per step. Twelve dots don't fit beside the buttons in a narrow column, so they wrap.
+ */
 .scene-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px 6px;
   margin-bottom: 10px;
 }
 
@@ -438,6 +479,26 @@ a.source:hover {
 .scene-controls > button:disabled {
   color: var(--text-disabled);
   cursor: default;
+}
+
+.step-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 12px 0 4px;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.step-number {
+  flex: none;
+  min-width: 1.5em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.75rem;
+  text-align: center;
 }
 
 .scene-dots {
@@ -740,7 +801,8 @@ a.source:hover {
   color: var(--text-3);
 }
 
-.thread-error {
+.thread-error,
+.animation-error {
   padding: 10px 12px;
   border-left: 3px solid var(--bad);
   border-radius: 0 8px 8px 0;
@@ -766,9 +828,10 @@ a.source:hover {
   background: var(--fill-1);
 }
 
+/* The buttons stay on the last line as the box grows. */
 .composer-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 4px;
 }
 
@@ -802,18 +865,24 @@ a.source:hover {
   border-color: var(--accent);
 }
 
-.composer input {
+/* One line to start with; SessionThread sets its height to fit the text, and three lines is the most. */
+.composer textarea {
   flex: 1;
   min-width: 0;
-  padding: 7px 4px;
+  box-sizing: border-box;
+  max-height: 72px; /* three lines of 20px and the padding */
+  padding: 6px 4px;
   border: 0;
   outline: none;
+  overflow-y: auto;
+  resize: none;
   font: inherit;
+  line-height: 20px;
   color: var(--text);
   background: none;
 }
 
-.composer input::placeholder {
+.composer textarea::placeholder {
   color: var(--text-3);
 }
 

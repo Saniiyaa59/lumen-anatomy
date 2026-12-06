@@ -1,4 +1,5 @@
 import * as backend from "../api.ts";
+import { animationStatus, type AnimationStatusStore } from "./animation.ts";
 import {
   checkChatReply,
   checkPart,
@@ -17,7 +18,7 @@ import { currentPart, nextNeeds, playerStore, type ChatLine, type PlayerStore, t
 
 /** The backend calls a live session makes; lets tests pass a stand-in. */
 export type SessionApi = Pick<typeof backend, "startSession" | "replyToTutor" | "chat" | "nextPart" | "sendAnswer" | "finishSession"> &
-  Partial<Pick<typeof backend, "getProgress">>;
+  Partial<Pick<typeof backend, "getProgress" | "repairPart">>;
 
 /** How often to ask what the tutor is doing while waiting for it. */
 const PROGRESS_EVERY_MS = 1000;
@@ -57,13 +58,18 @@ function toBase64(file: Blob): Promise<string> {
 export class LiveSessions {
   private readonly player: PlayerStore;
   private readonly api: SessionApi;
+  private readonly status: AnimationStatusStore;
   /** How many answers of each play-through have been sent, by run id. */
   private readonly sent = new Map<string, number>();
+  /** Animations the tutor has been asked to rewrite, as "run id/part id". Each gets one go. */
+  private readonly repairs = new Set<string>();
 
-  constructor(player: PlayerStore, api: SessionApi = backend) {
+  constructor(player: PlayerStore, api: SessionApi = backend, status: AnimationStatusStore = animationStatus) {
     this.player = player;
     this.api = api;
+    this.status = status;
     player.subscribe(this.sendNewAnswers);
+    status.subscribe(this.repairStoppedAnimation);
   }
 
   /**
@@ -237,6 +243,36 @@ export class LiveSessions {
     if (Array.isArray(reply.plan)) this.player.setPlan(reply.plan as PlanItem[]);
     this.player.addPart(reply.part as Part);
   }
+
+  /**
+   * An animation's code stopped with an error. In a live session, tell the backend, which has
+   * the tutor rewrite it; then swap the part in and run it again. Once per animation: if the
+   * rewrite fails too, or the backend has nothing to rewrite it with, the error stays on screen.
+   */
+  private readonly repairStoppedAnimation = () => {
+    const { error, fixing } = this.status.getState();
+    const state = this.player.getState();
+    const part = currentPart(state);
+    const repairPart = this.api.repairPart;
+    if (error === null || fixing || !repairPart || !state.session || !state.live || part?.kind !== "code_animation") return;
+    const { runId } = state;
+    const sessionId = state.session.session_id;
+    const key = `${runId}/${part.id}`;
+    if (this.repairs.has(key)) return;
+    this.repairs.add(key);
+    this.status.setFixing(true);
+    void this.watching(sessionId, () => repairPart(sessionId, part.id, error))
+      .then((reply) => {
+        if (!this.isCurrent(runId)) return;
+        const fixed = (reply as { part?: unknown } | null)?.part;
+        mustFit(checkPart(fixed), "a part");
+        this.player.replacePart(fixed as Part);
+        // Still looking at it: run the new code. Otherwise it runs when they come back.
+        if (currentPart(this.player.getState())?.id === part.id) this.status.replay();
+      })
+      .catch(() => undefined) // nothing more to try: the error the student already sees stays
+      .finally(() => this.status.setFixing(false));
+  };
 
   /** Send each new answer of a live session to the backend, once. */
   private readonly sendNewAnswers = () => {

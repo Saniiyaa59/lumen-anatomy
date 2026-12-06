@@ -66,7 +66,16 @@ cd backend
 python -m scripts.try_agent "Prepare me on the blood supply of the heart" --wrong
 ```
 
+To have the agent write one animation without a whole session around it, and see every hand-in and what it cost (about $0.50 each on 2026-12-05):
+
+```bash
+cd backend
+python -m scripts.try_animation "Watch: blood through the left side of the heart" "Follow blood from the pulmonary veins to the aorta."
+```
+
 The tests never call Claude: they replay scripted replies (`backend/tests/test_agent.py`).
+
+When the agent writes an animation, the backend tries its code out before the student gets it, by running `node frontend/scripts/try-animation.mjs`. So the backend's machine needs Node and `npm install` in `frontend/`, even if someone else runs the frontend. Without them the backend still works: it logs a warning, skips the trial, and the tests in `backend/tests/test_trial.py` are skipped.
 
 ## Running
 
