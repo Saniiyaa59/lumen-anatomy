@@ -30,3 +30,6 @@ Thumbs.db
 docs/*.pdf
 
 assets/fixtures/notes
+
+# Evaluation runs (backend/evaluation/run.py)
+data/eval_runs/

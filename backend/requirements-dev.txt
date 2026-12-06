@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest==9.2.0
 httpx2==2.16.0
+google-genai==3.7.0  # evaluation: the Gemini judge (evaluation/grade.py)
