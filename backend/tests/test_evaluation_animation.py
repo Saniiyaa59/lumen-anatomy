@@ -44,9 +44,9 @@ def test_an_animation_is_counted_and_run_again_and_a_failing_one_is_a_problem():
     ]}  # fmt: skip
     tried = []
 
-    def runs(code, seconds):
-        tried.append((code, seconds))
-        return []
+    def runs(part):
+        tried.append((part["code"], [step["seconds"] for step in part["steps"]]))
+        return {"problems": [], "unshown": [{"step": 2, "named": ["Mitral valve"], "shown": ["Aortic valve"], "dots": False}]}
 
     checked = check_session(record(parts, state=state), FLOW, runs)
     numbers = checked["numbers"]
@@ -54,13 +54,15 @@ def test_an_animation_is_counted_and_run_again_and_a_failing_one_is_a_problem():
     assert (numbers["animations"], numbers["animations_planned"], numbers["animation_steps"]) == (1, 1, [3])
     assert (numbers["animation_seconds"], numbers["animation_code_sent_back"], numbers["animation_sent_back"]) == ([44.0], 1, 2)
     assert checked["rules"]["animations_run"] is True and checked["rules"]["animation_when_expected"] is True and checked["rules"]["animations_within_limit"] is True
-    assert checked["problems"] == []
+    assert checked["problems"] == []  # a step that doesn't show what it names is logged, not a problem
+    assert (numbers["animation_step_count"], numbers["animation_steps_unshown"]) == (3, 1)
+    assert checked["unshown"] == [{"title": "Watch the flow", "step_title": "Step 1", "step": 2, "named": ["Mitral valve"], "shown": ["Aortic valve"], "dots": False}]
 
-    broken = check_session(record(parts, state=state), FLOW, lambda code, seconds: ["Step 2: lumen.tint is not a function"])
+    broken = check_session(record(parts, state=state), FLOW, lambda part: {"problems": ["Step 2: lumen.tint is not a function"], "unshown": []})
     assert broken["rules"]["animations_run"] is False
     assert 'animation "Watch the flow" fails when run again: Step 2: lumen.tint is not a function' in broken["problems"]
     # No Node: the animation couldn't be tried, so the rule says nothing; nor without a retrial at all.
-    assert check_session(record(parts, state=state), FLOW, lambda code, seconds: None)["rules"]["animations_run"] is None
+    assert check_session(record(parts, state=state), FLOW, lambda part: None)["rules"]["animations_run"] is None
     assert check_session(record(parts, state=state), FLOW)["rules"]["animations_run"] is None
 
 
@@ -95,7 +97,7 @@ def test_unverified_statements_are_counted_apart_in_questions():
 
 
 def test_the_report_runs_the_sample_animation_again_and_counts_unverified_statements(sample_run, monkeypatch):
-    monkeypatch.setattr(report, "node_retrial", lambda: lambda code, seconds: [])
+    monkeypatch.setattr(report, "node_retrial", lambda: lambda part: {"problems": [], "unshown": []})
     assert report.main([str(sample_run)]) == 0
     written = (sample_run / "report.md").read_text()
     assert "## Code animations" in written and "| Sessions with one | 2/2 (100%) |" in written
@@ -133,7 +135,7 @@ def test_fact_checking_needs_allow_spend_and_its_results_reach_the_report(sample
     assert facts.main([str(sample_run), "--allow-spend"], judge=Gemini(*(verdicts_for(item, wrong=[first]) for item in items))) == 0
     assert "14 unverified statements in 2 teaching parts: 12 correct, 0 doubtful, 2 wrong." in capsys.readouterr().out
     assert facts.main([str(sample_run), "--allow-spend"], judge=Gemini()) == 0  # nothing left to check
-    monkeypatch.setattr(report, "node_retrial", lambda: lambda code, seconds: [])
+    monkeypatch.setattr(report, "node_retrial", lambda: lambda part: {"problems": [], "unshown": []})
     report.main([str(sample_run)])
     written = (sample_run / "report.md").read_text()
     assert "| 12/14 (86%) | 0/14 (0%) | 2/14 (14%) |" in written and f"- **wrong**, in Watch: blood through the right side of the heart (code_animation, blood-supply): {first}" in written

@@ -819,7 +819,8 @@ class Agent:
             ]
         for stage in (f"part {part.id}", f"repair {part.id}"):
             self.progress.step(stage, "Trying the animation out, step by step")
-        found = self.trial(part.code, [step.seconds for step in part.steps], self.region)
+        # The notes go along for the log only: a step whose notes name structures it doesn't show is logged, not sent back.
+        found = self.trial(part.code, [step.seconds for step in part.steps], self.region, notes=[[statement.text for statement in step.statements] for step in part.steps])
         # None: it could not be tried here (no Node). The browser will report a mistake, and `repair` gets one go at it.
         return [f"part.code: {problem}" for problem in found or []]
 

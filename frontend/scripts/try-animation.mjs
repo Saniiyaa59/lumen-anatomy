@@ -4,8 +4,9 @@
 //   node scripts/try-animation.mjs < input.json        (from frontend/)
 //
 // The input is { code, steps, seconds, bounds }, as src/session/trial.ts describes. The
-// last line printed is RESULT followed by { "problems": [...] }: an empty list means the
-// code ran through every step. The code under trial may print lines of its own before it.
+// last line printed is RESULT followed by { "problems": [...], "steps": [...] }: an empty
+// list of problems means the code ran through every step, and `steps` says what each one
+// showed. The code under trial may print lines of its own before it.
 //
 // The trial is the browser's own runner, loaded through Vite so that its TypeScript and
 // the model's JSON files are read the way the app reads them.
@@ -23,7 +24,6 @@ async function readInput() {
 const input = await readInput();
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { module } = await runnerImport(fileURLToPath(new URL("../src/session/trial.ts", import.meta.url)), { root, logLevel: "silent" });
-const problems = module.tryAnimation(input);
-console.log(RESULT + JSON.stringify({ problems }));
+console.log(RESULT + JSON.stringify(module.runTrial(input)));
 // Vite may leave watchers open; the answer is out, so there is nothing to wait for.
 process.exit(0);

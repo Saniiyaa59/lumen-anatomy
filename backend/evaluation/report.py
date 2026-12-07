@@ -17,15 +17,25 @@ from statistics import mean, median
 from typing import Any
 
 from app.region import get_region
-from app.trial import try_animation
+from app.trial import run_trial, unshown_steps
 from evaluation.checks import RULES, Retrial, check_session
 from evaluation.run import MODES, RUNS_DIR, load_topics
 
 
 def node_retrial() -> Retrial:
-    """Runs a saved animation through app/trial.py, the same Node trial the backend gives it before the student sees it."""
+    """Runs a saved animation through app/trial.py, the same Node trial the backend gives it before the student sees it,
+    and compares what each step shows with what its notes name."""
     region = get_region()
-    return lambda code, seconds: try_animation(code, seconds, region)
+
+    def retrial(part: dict[str, Any]) -> dict[str, Any] | None:
+        result = run_trial(part["code"], [step["seconds"] for step in part["steps"]], region)
+        if result is None:
+            return None
+        notes = [[statement["text"] for statement in step["statements"]] for step in part["steps"]]
+        unshown = [{**step, "named": [region.name_of(i) for i in step["named"]], "shown": [region.name_of(i) for i in step["shown"]]} for step in unshown_steps(notes, result.steps, region)]
+        return {"problems": result.problems, "unshown": unshown}
+
+    return retrial
 
 
 def load_run(folder: Path, retrial: Retrial | None = None) -> list[dict[str, Any]]:
@@ -148,7 +158,18 @@ def animation_section(results: list[dict[str, Any]]) -> list[str]:
     lines.append(f"| Hand-ins sent back because the code failed its trial | {sum(n['animation_code_sent_back'] for n in numbers)} (of {sum(n['animation_sent_back'] for n in numbers)} sent back for any reason) |")
     lines.append(f"| Rewritten after stopping in the browser | {sum(n['animations_repaired'] for n in numbers)} |")
     lines.append(f"| Run again here in Node, without an error | {_share(running, tried) if tried else 'not tried (Node or frontend packages missing)'} |")
-    lines += ["", "The runner has no browser, so a fault only the real viewer shows is not seen here, and nothing here says the animation shows what its steps say."]
+    step_count = sum(n["animation_step_count"] for n in numbers)
+    unshown = [(result, step) for result in results for step in result["unshown"]]
+    if tried:
+        lines.append(f"| Steps whose notes name structures the step doesn't show | {_share(len(unshown), step_count)} |")
+    lines += ["", "The runner has no browser, so a fault only the real viewer shows is not seen here. "
+              "A step counts as showing a structure if it tints, labels, frames or notes it in a way not every step does; "
+              "dots are not matched to structures, and other names for a structure than the atlas's may be missed. Logged only: the backend doesn't send these back."]
+    if unshown:
+        lines += ["", "Steps flagged:", ""]
+        for result, step in unshown:
+            lines.append(f"- **{step['title']}**, step {step['step']} \"{step['step_title']}\" ({result['file']}): the notes name {', '.join(step['named'])}; "
+                         f"the step shows {', '.join(step['shown']) or 'nothing of its own'}" + (" (it draws dots, which may follow them)" if step["dots"] else "") + ".")
     return lines
 
 

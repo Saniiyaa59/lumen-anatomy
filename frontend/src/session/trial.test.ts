@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Point } from "../centerlines.ts";
 import { structures } from "../registry.ts";
-import { tryAnimation, type TrialInput } from "./trial.ts";
+import { runTrial, tryAnimation, type TrialInput } from "./trial.ts";
 
 /*
  * The trial run the backend gives an animation's code before a student sees it. Here
@@ -76,5 +76,23 @@ describe("trying an animation out", () => {
     expect(problem).toMatch(/^Some dots are drawn far from the model \(step 1, 2, 3\): in step 1, 1 of the 1 drawn, one of them at \[/);
     expect(problem).toMatch(/everything is in metres in the model's frame\.$/);
     expect(more).toEqual([]);
+  });
+
+  it("reports what each step shows: what is labelled, tinted, framed or has a note, and whether dots are drawn", () => {
+    const { problems, steps } = runTrial({ code: SOUND, steps: 3, seconds: [3, 3, 3], bounds });
+    expect(problems).toEqual([]);
+    expect(steps.map((step) => step.dots)).toEqual([true, true, true]);
+    expect(steps[0]).toMatchObject({ labelled: ["right_atrium"], framed: ["right_atrium"], tinted: [], noted: [] });
+    expect(steps[2].framed).toEqual(["pulmonary_trunk"]);
+    const tinted = runTrial({
+      code: `return { enter(step) { lumen.tint("left_ventricle", step === 1 ? lumen.colors.highlight : null); lumen.note("here", step === 0 ? "aortic_arch" : null); } };`,
+      steps: 2,
+      seconds: [3, 3],
+      bounds,
+    });
+    expect(tinted.steps.map((step) => [step.tinted, step.noted])).toEqual([[[], ["aortic_arch"]], [["left_ventricle"], []]]);
+    expect(tinted.steps.map((step) => step.dots)).toEqual([false, false]);
+    // Code that fails reports no steps.
+    expect(runTrial({ code: "return () => { throw new Error('boom'); };", steps: 2, seconds: [3, 3], bounds }).steps).toEqual([]);
   });
 });

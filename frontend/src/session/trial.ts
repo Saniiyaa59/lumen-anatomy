@@ -16,7 +16,8 @@ import { AnimationRun, type AnimationHost } from "./animation.ts";
  * It finds what running finds: code that does not parse, a structure that is not on
  * the model, an error thrown on a frame, frames that take too long, steps that all
  * look alike, dots drawn far from the heart. It can't tell whether the animation
- * shows the right thing.
+ * shows the right thing, but it reports what each step shows (`runTrial`), so the
+ * backend can compare that with the step's notes (backend/app/trial.py).
  */
 
 export interface TrialInput {
@@ -27,6 +28,22 @@ export interface TrialInput {
   seconds?: number[];
   /** Each structure's box in the model's frame, as the viewer would measure it from the meshes. */
   bounds: Record<string, { min: Point; max: Point }>;
+}
+
+/** What a step showed while it played: the structures it tinted, labelled, framed (camera) or put a note on, and whether it drew dots. */
+export interface StepShown {
+  tinted: string[];
+  labelled: string[];
+  framed: string[];
+  noted: string[];
+  dots: boolean;
+}
+type Means = Exclude<keyof StepShown, "dots">;
+
+export interface TrialResult {
+  problems: string[];
+  /** One per step, in order; empty when the code failed before every step was played. */
+  steps: StepShown[];
 }
 
 const FRAME = 1 / 30;
@@ -46,6 +63,7 @@ function recordingHost(bounds: TrialInput["bounds"]) {
     notes: [] as { text: string; structure?: string | null; point?: Point | null }[],
     hidden: [] as string[],
     framed: "",
+    framedIds: [] as string[],
   };
   const host: AnimationHost = {
     structureIds: structures.map((structure) => structure.id),
@@ -60,7 +78,10 @@ function recordingHost(bounds: TrialInput["bounds"]) {
     setScales: () => undefined,
     setLabelled: (ids) => void (seen.labelled = [...ids]),
     setNotes: (notes) => void (seen.notes = [...notes]),
-    frame: (ids, side) => void (seen.framed = `${[...ids].sort().join(",")}@${side}`),
+    frame: (ids, side) => {
+      seen.framed = `${[...ids].sort().join(",")}@${side}`;
+      seen.framedIds = [...ids];
+    },
     setHidden: (ids) => void (seen.hidden = [...ids]),
   };
   return { host, seen };
@@ -68,6 +89,12 @@ function recordingHost(bounds: TrialInput["bounds"]) {
 
 /** Run an animation's code through every step. Returns what is wrong with it, or an empty list. */
 export function tryAnimation(input: TrialInput): string[] {
+  return runTrial(input).problems;
+}
+
+/** Run an animation's code through every step: what is wrong with it, and what each step showed. */
+export function runTrial(input: TrialInput): TrialResult {
+  const failed = (problem: string): TrialResult => ({ problems: [problem], steps: [] });
   const { host, seen } = recordingHost(input.bounds);
   const layer = new THREE.Group();
   const model = new THREE.Box3();
@@ -76,7 +103,7 @@ export function tryAnimation(input: TrialInput): string[] {
   const reach = model.clone().expandByScalar(STRAY_MARGIN * Math.max(size.x, size.y, size.z));
 
   const animation = new AnimationRun(input.code, host, layer, () => undefined, input.steps, 0);
-  if (animation.error !== null) return [`The code failed while setting up or entering step 1: ${animation.error}`];
+  if (animation.error !== null) return failed(`The code failed while setting up or entering step 1: ${animation.error}`);
 
   /** Where the dots drawn now are: how many, and one that is far from the model, if any. */
   const dots = () => {
@@ -113,20 +140,36 @@ export function tryAnimation(input: TrialInput): string[] {
       drawn > 0,
     ]);
 
+  /** The structures shown now, by each of the means a student can see. */
+  const shownNow = (): Record<Means, string[]> => ({
+    tinted: [...seen.tints.keys()],
+    labelled: seen.labelled,
+    framed: seen.framedIds,
+    noted: seen.notes.flatMap((note) => (note.structure ? [note.structure] : [])),
+  });
+  const MEANS: Means[] = ["tinted", "labelled", "framed", "noted"];
+
   const problems: string[] = [];
+  const steps: StepShown[] = [];
   const looks: string[] = [];
   const astray: number[] = [];
   let firstLost: string | null = null;
   for (let step = 0; step < input.steps; step++) {
     const name = `step ${step + 1}`;
     animation.setStep(step);
-    if (animation.error !== null) return [`The code failed on entering ${name}: ${animation.error}`];
+    if (animation.error !== null) return failed(`The code failed on entering ${name}: ${animation.error}`);
+    const shown = Object.fromEntries(MEANS.map((means) => [means, new Set(shownNow()[means])])) as Record<Means, Set<string>>;
+    const keep = () => {
+      const now = shownNow();
+      MEANS.forEach((means) => now[means].forEach((id) => shown[means].add(id)));
+    };
     const play = Math.min(MAX_STEP_TRIAL_SECONDS, input.seconds?.[step] ?? DEFAULT_STEP_TRIAL_SECONDS);
     let most = 0;
     let lost: ReturnType<typeof dots> | null = null;
     for (let played = 0; played < play; played += FRAME) {
       animation.frame(FRAME);
-      if (animation.error !== null) return [`The code failed ${played.toFixed(1)} s into ${name}: ${animation.error}`];
+      if (animation.error !== null) return failed(`The code failed ${played.toFixed(1)} s into ${name}: ${animation.error}`);
+      keep();
       const now = dots();
       most = Math.max(most, now.drawn);
       if (now.stray && !lost) lost = now;
@@ -136,6 +179,13 @@ export function tryAnimation(input: TrialInput): string[] {
       firstLost ??= `in ${name}, ${lost.strays} of the ${lost.drawn} drawn, one of them at ${round(lost.stray)}`;
     }
     looks.push(look(most));
+    steps.push({
+      tinted: [...shown.tinted].sort(),
+      labelled: [...shown.labelled].sort(),
+      framed: [...shown.framed].sort(),
+      noted: [...shown.noted].sort(),
+      dots: most > 0,
+    });
   }
   if (firstLost) {
     problems.push(
@@ -155,8 +205,8 @@ export function tryAnimation(input: TrialInput): string[] {
   for (const step of visits) {
     animation.setStep(step);
     for (let frame = 0; frame < 10 && animation.error === null; frame++) animation.frame(FRAME);
-    if (animation.error !== null) return [...problems, `The code failed when step ${step + 1} was shown again after a later step: ${animation.error}`];
+    if (animation.error !== null) return { problems: [...problems, `The code failed when step ${step + 1} was shown again after a later step: ${animation.error}`], steps };
   }
   animation.dispose();
-  return problems;
+  return { problems, steps };
 }

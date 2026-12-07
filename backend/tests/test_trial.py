@@ -12,7 +12,7 @@ from app import trial
 from app.animation_guide import EXAMPLE, EXAMPLE_STEPS, GUIDE, MAX_AGENT_CODE_CHARS
 from app.region import get_region
 from app.sessions import load_sample
-from app.trial import forbidden_names, try_animation
+from app.trial import forbidden_names, named_structures, own_shown, run_trial, try_animation, unshown_steps
 
 region = get_region()
 
@@ -95,3 +95,55 @@ def test_code_that_never_finishes_is_stopped(monkeypatch):
 @needs_node
 def test_what_the_code_prints_does_not_spoil_the_answer():
     assert try_animation('console.log("LUMEN_TRIAL_RESULT {}"); console.log("hello");' + STEPPED, [5, 5], region) == []
+
+
+def test_the_structures_a_note_names_are_found_by_atlas_and_common_names():
+    assert named_structures("Blood leaves the right ventricle through the pulmonary valve.", region) == ["right_ventricle", "pulmonary_valve"]
+    # Common names, plurals and abbreviations in capitals; a longer name wins over one inside it.
+    assert named_structures("The mitral valve shuts; the venae cavae fill the right atrium.", region) == [
+        "left_atrioventricular_valve", "inferior_vena_cava_thoracic_part", "superior_vena_cava", "right_atrium",
+    ]  # fmt: skip
+    assert named_structures("A blocked LAD, or a lad on a bike.", region) == ["anterior_interventricular_artery"]
+    assert named_structures("The anterior papillary muscle of right ventricle tugs.", region) == ["anterior_papillary_muscle_of_right_ventricle"]
+    # The heart as a whole names nothing in particular.
+    assert named_structures("The heart beats.", region) == []
+
+
+def step(**shown):
+    return {"tinted": [], "labelled": [], "framed": [], "noted": [], "dots": False, **shown}
+
+
+def test_only_what_a_step_shows_that_not_every_step_does_counts_as_its_own():
+    route = ["right_atrium", "right_ventricle", "pulmonary_trunk"]
+    steps = [step(tinted=route, labelled=["right_atrium"]), step(tinted=route, labelled=["right_ventricle"], framed=["right_ventricle"])]
+    assert own_shown(steps) == [{"right_atrium"}, {"right_ventricle"}]
+    # One step has nothing to be compared with.
+    assert own_shown(steps[:1]) == [{"right_atrium", "right_ventricle", "pulmonary_trunk"}]
+
+
+def test_a_step_whose_notes_name_structures_it_does_not_show_is_flagged():
+    steps = [step(labelled=["right_atrium"]), step(labelled=["aortic_arch"], dots=True), step(noted=["anterior_semilunar_leaflet_of_pulmonary_valve"])]
+    notes = [
+        ["Blood from the venae cavae fills the right atrium."],  # one of the named is shown: fine
+        ["The mitral valve opens."],  # shows the aortic arch only
+        ["The pulmonary valve shuts.", "It has three leaflets."],  # a leaflet shows its valve
+    ]
+    assert unshown_steps(notes, steps, region) == [{"step": 2, "named": ["left_atrioventricular_valve"], "shown": ["aortic_arch"], "dots": True}]
+    # A step that names nothing is never flagged.
+    assert unshown_steps([["It squeezes."]] * 3, steps, region) == []
+
+
+@needs_node
+def test_the_trial_says_what_each_step_shows_and_logs_a_step_that_shows_none_of_what_it_names(caplog):
+    result = run_trial(STEPPED, [5, 5], region)
+    assert result.problems == [] and [s["labelled"] for s in result.steps] == [["right_atrium"], ["right_ventricle"]]
+    with caplog.at_level("WARNING", logger="uvicorn.error"):
+        assert try_animation(STEPPED, [5, 5], region, notes=[["The right atrium fills."], ["The aortic valve opens."]]) == []
+    assert "Animation step 2's notes name Aortic valve, but the step shows Right ventricle. Logged only" in caplog.text
+
+
+@needs_node
+def test_the_sample_animation_shows_what_each_step_names():
+    part = next(part for part in load_sample().parts if part.kind == "code_animation")
+    result = run_trial(part.code, [s.seconds for s in part.steps], region)
+    assert unshown_steps([[statement.text for statement in s.statements] for s in part.steps], result.steps, region) == []

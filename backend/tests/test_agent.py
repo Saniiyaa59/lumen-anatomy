@@ -927,8 +927,9 @@ class Trials:
         self.found = list(found)  # what each trial in turn reports; once these run out, nothing
         self.ran = []
 
-    def __call__(self, code, seconds, tried_region):
+    def __call__(self, code, seconds, tried_region, notes=None):
         self.ran.append((code, list(seconds)))
+        self.notes = notes
         assert tried_region is region
         return self.found.pop(0) if self.found else []
 
@@ -946,6 +947,8 @@ def test_an_animation_is_tried_out_before_it_is_accepted():
     assert isinstance(part, CodeAnimation)
     assert (part.id, part.title, part.code) == ("p3-flow", "Watch: blood through the right side", ANIMATION_CODE)
     assert trials.ran == [(ANIMATION_CODE, [6, 8])]
+    # Each step's notes go with it, for the log of steps that don't show what they name.
+    assert trials.notes == [[statement.text for statement in step.statements] for step in part.steps]
     # What its steps say is checked like any statement: the quote was found and the link filled in.
     assert part.steps[0].statements[0].source.url == "https://en.wikipedia.org/wiki/Right_coronary_artery"
     assert part.steps[1].statements[0].source.type == "tutor"

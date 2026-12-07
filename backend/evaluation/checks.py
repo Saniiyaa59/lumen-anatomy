@@ -16,9 +16,10 @@ from app.sessions import MAX_EXTRAS
 QUESTION_KINDS = {"multiple_choice", "click_case"}  # parts that ask the student something
 ANIMATION = "code_animation"
 
-# Runs an animation's saved code again: (code, seconds per step) -> the problems found, or None if it
-# couldn't be tried (no Node). evaluation/report.py passes one built on app/trial.py.
-Retrial = Callable[[str, list[float]], "list[str] | None"]
+# Runs a saved animation part's code again: {"problems": [...], "unshown": [...]}, or None if it couldn't
+# be tried (no Node). `unshown` lists steps whose notes name structures the step doesn't show
+# (app.trial.unshown_steps). evaluation/report.py passes one built on app/trial.py.
+Retrial = Callable[[dict[str, Any]], "dict[str, Any] | None"]
 
 # Claude Opus 5.5, in dollars per million tokens (December 2026). Update if the model or its prices change.
 # Cache writes are the 5-minute kind, 1.25 times the input price.
@@ -160,9 +161,13 @@ def check_session(record: dict[str, Any], topic: dict[str, Any] | None = None, r
     numbers["animation_code_sent_back"] = sum(build["code_sent_back"] for build in builds)
     numbers["animation_sent_back"] = sum(build["sent_back"] for build in builds)
     numbers["animations_repaired"] = sum(build["repaired"] for build in builds)
-    tried = {part["id"]: retrial(part["code"], [step["seconds"] for step in part["steps"]]) for part in animations} if retrial else {}
-    failing = {part_id: found for part_id, found in tried.items() if found}
+    tried = {part["id"]: retrial(part) for part in animations} if retrial else {}
+    failing = {part_id: found["problems"] for part_id, found in tried.items() if found and found["problems"]}
     numbers["animations_tried"] = sum(found is not None for found in tried.values())
+    # Logged, not a rule: steps whose notes name structures the step shows none of.
+    unshown = [{"title": part["title"], "step_title": part["steps"][step["step"] - 1]["title"], **step} for part in animations if tried.get(part["id"]) for step in tried[part["id"]]["unshown"]]
+    numbers["animation_step_count"] = sum(len(part["steps"]) for part in animations if tried.get(part["id"]))
+    numbers["animation_steps_unshown"] = len(unshown)
     numbers["stories_repeating_an_opening"] = sum(openings.count(first) > 1 for first in openings)
     extras_in_a_row = any(is_extra(a) and is_extra(b) for a, b in zip(parts, parts[1:]))
     rules = {
@@ -211,4 +216,4 @@ def check_session(record: dict[str, Any], topic: dict[str, Any] | None = None, r
     for part_id, found in failing.items():
         title = next(part["title"] for part in animations if part["id"] == part_id)
         problems.append(f"animation \"{title}\" fails when run again: {found[0]}")
-    return {"job": job, "file": record.get("file"), "source": state.get("source"), "numbers": numbers, "rules": rules, "problems": problems}
+    return {"job": job, "file": record.get("file"), "source": state.get("source"), "numbers": numbers, "rules": rules, "problems": problems, "unshown": unshown}
