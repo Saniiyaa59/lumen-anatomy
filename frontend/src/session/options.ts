@@ -23,6 +23,19 @@ export const LENGTHS: { value: SessionLength; label: string }[] = [
   { value: "long", label: "Long" },
 ];
 
+/** How many steps a session has, by mode and length: (fewest, most). Mirrors backend/app/agent.py PLAN_SIZES. */
+export const PLAN_SIZES: Record<SessionMode, Record<SessionLength, [number, number]>> = {
+  teach: { short: [2, 3], standard: [2, 5], long: [5, 7] },
+  quiz: { short: [4, 5], standard: [6, 8], long: [10, 12] },
+  exam: { short: [3, 4], standard: [5, 6], long: [8, 10] },
+};
+
+/** "2–3 steps" for a mode and length. */
+export function stepsLabel(mode: SessionMode, length: SessionLength): string {
+  const [fewest, most] = PLAN_SIZES[mode][length];
+  return fewest === most ? `${most} steps` : `${fewest}–${most} steps`;
+}
+
 const STORAGE_KEY = "lumen.options.v1";
 
 function browserStorage(): KeyValueStorage | null {

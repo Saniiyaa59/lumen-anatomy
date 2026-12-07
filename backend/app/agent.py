@@ -5,9 +5,14 @@ to put it. Plain code decides whether the result is allowed:
 
   - every distance and branch comes from a lookup tool, never from memory;
   - every part must fit the session format and refer only to real things;
-  - every statement needs evidence: a word-for-word quote from an atlas
-    article, a fact read from the student's notes, or a measurement;
-  - what a part is about must be visible in the view it opens with.
+  - every statement says where it comes from: a word-for-word quote from an
+    atlas article, a fact read from the student's notes, a measurement, or the
+    tutor's own knowledge. The first three are checked here. The last can't be,
+    so the student sees it marked as unchecked, and it may not give a length;
+  - what a part is about must be visible in the view it opens with;
+  - an animation's code is run through every step before the student gets it
+    (app/trial.py), and again by the agent if the student's browser reports
+    that it stopped.
 
 When a part fails a check, Claude is told exactly which field and why, and
 tries again. After a few failures the part is given up on.
@@ -24,13 +29,16 @@ from typing import Any, Callable, Literal, Sequence
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app import measure, notes
+from app.animation_guide import GUIDE as ANIMATION_GUIDE
+from app.animation_guide import MAX_AGENT_CODE_CHARS
 from app.agent_tools import ANSWER_STUDENT_TOOL, ASK_STUDENT_TOOL, DECIDE_TOOL, LOOKUP_TOOLS, MAX_ASK_OPTIONS, MUST_SEE, SUBMIT_PART_TOOLS, SUBMIT_PLAN_TOOL, SUBMIT_SUMMARY_TOOL, run_lookup
 from app.articles import Articles
-from app.llm import LLM, Usage
+from app.llm import LLM, LLMError, Usage
 from app.progress import Progress, describe_lookup
 from app.region import Region
 from app.session_check import check_part
-from app.session_schemas import SessionLength, SessionMode, ChoiceAnswer, ClickAnswer, ClickCase, DamageSlider, Demonstration, MultipleChoice, Part, PartKind, Pulse, Scope, Source, Statement, StudentAnswer
+from app.session_schemas import ChoiceAnswer, ClickAnswer, ClickCase, CodeAnimation, DamageSlider, Demonstration, MultipleChoice, Part, PartKind, Pulse, Scope, SessionLength, SessionMode, Source, Statement, StudentAnswer
+from app.trial import Trial, forbidden_names, try_animation
 
 # Shown in the terminal the backend runs in, next to uvicorn's own lines.
 log = logging.getLogger("uvicorn.error")
@@ -41,6 +49,10 @@ MAX_NOTE_FACTS = 40
 MAX_QUESTIONS = 2  # questions the tutor may ask before it must plan
 EXTRA_PREFIX = "extra"  # starts the id of a part the agent added after a wrong answer
 MIN_QUOTE_CHARS = 20
+# A part that shows something carries the notes the student revises from: fewer statements than this is a caption, not notes.
+MIN_TEACHING_STATEMENTS = 3
+MAX_TEACHING_STATEMENTS = 6
+MAX_ANIMATIONS = 1  # code animations in one plan: each takes far longer to build than any other part
 # An answer to a question before planning that only says "something else": "Other", "Other (please say)", "None of these".
 _OTHER = re.compile(r"(others?|something else|none of (these|the above))(\s*[(:,.…-].*)?", re.IGNORECASE)
 MAX_NOTEBOOK = 30  # checked quotes kept per session for later work to reuse, newest kept
@@ -81,19 +93,22 @@ MODE_NOTES: dict[str, str] = {
     ),
 }
 CLICK_TOLERANCE = 0.002  # metres past the end of an answer region that still count
+# A length as a student would read it: "46 mm", "4.5 cm", "12 millimetres".
+_LENGTH = re.compile(r"\d\s*(mm|cm|millimet|centimet)", re.IGNORECASE)
 
 
 PART_ADAPTER: TypeAdapter[Part] = TypeAdapter(Part)
 
 SYSTEM = """You are the tutor inside Lumen, a study tool built on a 3D anatomy model. A student says what they need to be ready for. You build a short study session that plays on the model of the {region_name}, one part at a time.
 
-# The five kinds of part
+# The six kinds of part
 
 - demonstration: the camera frames some structures, hides what is in the way and tints the ones being discussed, beside a line or two of explanation.
 - pulse: a pulse runs along a vessel from one place to another, or spreads into every branch beyond a place, to show a course and its branching.
 - damage_slider: the student drags a blockage along one piece of a vessel; everything beyond it greys out. Text can change as the blockage enters different zones.
 - click_case: a short story about an invented patient, then "click where the problem is". The student answers by clicking the model and is graded by the exact place.
 - multiple_choice: a question, optionally after a short patient story, with two to five answers to pick from. To have the student name something, highlight it and ask what it is. Without a highlight it quizzes what the model can't show, such as which wall an artery feeds or where the artery to a node comes from.
+- code_animation: an animation you program in JavaScript, which the student walks through step by step, each step with its own reading. Blood drawn as moving dots, a chamber squeezing, the camera following along. It is for a process that passes through several structures in order, such as blood through the chambers and valves of one side of the heart, which no other kind can show. It takes much longer to build than the others, so plan at most one in a session, and only where movement is the point: a pulse already shows the course of a single vessel. You are told how to write one when you build it.
 
 The student's request decides what a session covers; the model only decides how it can be shown. Where the topic allows, build around reasoning rather than naming: what follows if this is blocked here, and where must the problem be given these findings.
 
@@ -103,23 +118,38 @@ Structures are listed below as `id | name | kind | inside`. A group has no shape
 
 {structure_list}
 
-What this model cannot show: which part of an organ's wall a vessel supplies (there are no territories), anything that moves, and anything not in the list above. Some branches are drawn but have no name of their own; `branches_of` marks them as unnamed. Say so plainly when a request depends on something the model lacks.
+What this model cannot show: which part of an organ's wall a vessel supplies (there are no territories), and anything not in the list above. Nothing on it moves by itself: movement is there only where a code_animation draws it, and what one draws inside a chamber is a sketch, not something measured. Some branches are drawn but have no name of their own; `branches_of` marks them as unnamed. Say so plainly when a request depends on something the model lacks.
 
 # Rules that are checked
 
 1. Never state a distance, the order of branches, or what lies beyond a point from memory. Ask the tools. All distances are metres.
-2. Every statement the student reads needs a source:
-   - atlas: the article's key and a quote copied word for word from it that says what your statement says. Search, then read the article, then quote.
+2. Every statement the student reads says where it comes from:
    - notes: when the student gave notes, either the number of a fact listed from them, or a page and a quote copied word for word from that page. Look in the notes before the atlas: search_notes finds what the listed facts left out, and read_notes_page gives a whole page. Prefer the notes. If the notes and the atlas disagree, follow the notes and say that they differ.
+   - atlas: the article's key and a quote copied word for word from it that says what your statement says. Search, then read the article, then quote.
    - model: only for what you measured with the tools, such as a length or where a branch leaves.
-   A statement says only what its source says. Don't add to it what the session will do next, what a later part covers, or a fact from somewhere else: give a further fact its own statement and source, and leave remarks about the session out, since every statement must have a source.
+   - tutor: what you know of anatomy and physiology yourself. The atlas is short and uneven, and a session held to its sentences alone is too thin to revise from. So teach what the student needs: what a structure does, why it matters, how the parts work together, what goes wrong and what follows. Where the notes or the atlas say it, quote them, because a quote is checked and the student is told so. Where they don't, say it from your own knowledge with this source. The student sees such a statement marked as not checked, so give only what a standard textbook would agree with, and say so when something varies between people. It may not give a length or a distance: measure those (rule 1).
+   A statement with a notes or atlas source says only what that source says. Don't add to it a fact from somewhere else: give a further fact its own statement and source. Leave out remarks about the session itself, such as what a later part covers.
 3. The student must be able to see what a part is about when it opens. The code sees to this: leave `view.side` out, put in `view.look_at` what the camera should frame, and the code picks the side and adds what is in front to `hide`. It never hides the part's subject, and hides what you frame only when it must. Don't mention the side in what you write unless you chose it with `find_view`. Give a side yourself only to insist on it; if too little shows from there, the code picks another.
 4. A click case needs exactly one right place. Give findings that only that place explains, and check with `beyond` that they match what the model shows. Add near misses for the wrong clicks a student is likely to make, each with its own short explanation. A near miss may not overlap the answer.
 5. A multiple-choice question has exactly one right answer, and neither the question nor the story may contain its words. The wrong answers are things a student could believe: the same kind of thing as the right one (all arteries, say), never silly. Each option is a different answer: none repeats another's words with something added. Each answer's feedback says why it is right or wrong and has a source like any statement. The right answer's feedback may be shown after the student has picked wrong ones, so it does not begin with "Right" or "Correct": it just says why that answer is the one.
 
 # Writing
 
-Write for a student who is revising: short, plain sentences, one idea each. One to three statements in a part. A patient story is three sentences at most and uses findings, not the name of the answer. Titles are a few words.
+Write notes a student could revise from without opening a textbook. Keep the sentences short and plain, one idea each, but make what they say specific. A high-level line such as "The left coronary artery supplies the left side of the heart" is not enough: say where it arises, what it runs between, how it divides, what each branch supplies, and what is lost when it is blocked.
+
+A part that shows something (demonstration, pulse, damage_slider) has {min_statements} to {max_statements} statements, each one to three sentences. Between them, cover whichever of these apply to what is on screen:
+- where it starts, the course it takes and what it lies next to;
+- its branches or parts, by name, and what each one supplies or drains;
+- what it does and how: the mechanism, not just the name of the function;
+- how it commonly differs from one person to the next;
+- what goes wrong, which findings follow, and why they follow.
+Give a structure its anatomical name, with the name or abbreviation a student will meet in clinic in brackets the first time: "anterior interventricular artery (LAD)". Don't pad: every statement adds a fact, and none repeats another.
+
+A code_animation's notes are in its steps: each step has one to four statements, written the same way, about the stage that step shows.
+
+Feedback on a case or a question gives the reasoning, not only the verdict: why this place or this answer fits the findings, and why the likely wrong ones don't.
+
+A patient story is three sentences at most and uses findings, not the name of the answer. Titles are a few words.
 
 The tools and the hand-in fields work in metres. The student does not: in anything they read, give a length in millimetres, rounded to a whole number ("about 46 mm"), and never show a piece id such as `left_coronary_artery.0`. Use a measurement only where it helps; most statements need none.
 
@@ -248,6 +278,9 @@ def _read_parts(parts: Any, make_id: Callable[[int, str], str], most: int = 5) -
     """Planned parts from what the agent handed in, with the problems found. `make_id` gives each its part id."""
     if not isinstance(parts, list) or not 1 <= len(parts) <= most:
         return [], [f"parts: plan between one and {most} parts"]
+    animations = sum(1 for item in parts if isinstance(item, dict) and item.get("kind") == "code_animation")
+    if animations > MAX_ANIMATIONS:
+        return [], [f"parts: there are {animations} code animations; plan at most {MAX_ANIMATIONS}, since each takes long to build. Show the others with a pulse or a demonstration."]
     planned: list[PlannedPart] = []
     problems: list[str] = []
     for index, item in enumerate(parts):
@@ -263,23 +296,31 @@ def _read_parts(parts: Any, make_id: Callable[[int, str], str], most: int = 5) -
 
 
 class Agent:
-    def __init__(self, llm: LLM, region: Region, articles: Articles, usage: Usage | None = None):
+    def __init__(self, llm: LLM, region: Region, articles: Articles, usage: Usage | None = None, trial: Trial = try_animation):
         self.llm = llm
         self.region = region
         self.articles = articles
+        self.trial = trial  # runs an animation's code before it is accepted; tests pass a stand-in
         self.usage = usage or Usage()
         self.progress = Progress()  # what it is doing now, for the student to read while they wait
         self._noting = threading.Lock()  # parts built side by side add to one notebook
         listing = [f"{group.id} | {group.name} | group | {group.parent or '-'}" for group in region.groups.values()]
         listing += [f"{s.id} | {region.name_of(s.id)} | {s.kind} | {s.parent or '-'}" for s in region.structures.values()]
-        self.system = SYSTEM.format(region_name=region.name.lower(), structure_list="\n".join(listing))
+        self.system = SYSTEM.format(
+            region_name=region.name.lower(), structure_list="\n".join(listing), min_statements=MIN_TEACHING_STATEMENTS, max_statements=MAX_TEACHING_STATEMENTS
+        )
 
     # Talking to Claude
 
     def _ask(self, messages: list[dict], tools: list[dict] | None = None) -> tuple[Any, float]:
         """One request. Returns Claude's reply and how many seconds it took."""
         started = time.monotonic()
-        response = self.llm.ask(system=self.system, messages=messages, tools=tools)
+        try:
+            response = self.llm.ask(system=self.system, messages=messages, tools=tools)
+        except LLMError as error:
+            if error.usage is not None:  # a reply came and was thrown away: it still cost what it cost
+                self.usage.add(error.usage, time.monotonic() - started)
+            raise
         seconds = time.monotonic() - started
         self.usage.add(getattr(response, "usage", None), seconds)
         return response, seconds
@@ -444,7 +485,8 @@ class Agent:
         if brief.built:
             lines += ["", "Parts the student has already been given (do not repeat what they said):"]
             for part in brief.built:
-                said = " ".join(statement.text for statement in part.statements)
+                statements = [*part.statements, *(statement for step in part.steps for statement in step.statements)] if isinstance(part, CodeAnimation) else part.statements
+                said = " ".join(statement.text for statement in statements)
                 lines.append(f"- [{part.kind}] {part.title}: {said}" if said else f"- [{part.kind}] {part.title}")
         return "\n".join(lines)
 
@@ -593,7 +635,29 @@ class Agent:
             f"{planned}"
             f"Look up what you need, making all the lookups you already know you need in the same turn, then hand it in with {SUBMIT_PART_TOOLS[item.kind]['name']}. Leave view.side out: the code chooses the view."
         )
+        if item.kind == "code_animation":
+            task += f"\n\n{ANIMATION_GUIDE}"
         return self._work(task, SUBMIT_PART_TOOLS[item.kind], lambda raw: self._accept_part(brief, item, raw), stage=f"part {item.part_id}", brief=brief, doing=f"Building “{item.title}”")
+
+    def repair(self, brief: Brief, part: CodeAnimation, error: str) -> CodeAnimation:
+        """Rewrite an animation whose code stopped in the student's browser. Raises AgentError if no fix passed the checks.
+
+        The trial run should have caught the mistake, so this is for what it can't see:
+        a trial that was skipped, or something only the real viewer does.
+        """
+        item = PlannedPart(part.id, part.title, "code_animation", "")
+        steps = "\n".join(f"{index}. {step.title} ({step.seconds:g} s)" for index, step in enumerate(part.steps))
+        task = (
+            f"{self._background(brief)}\n\n"
+            f'The animation you built for the part "{part.title}" stopped when the student\'s browser ran it. The browser said:\n\n{error.strip()[:1000]}\n\n'
+            f"Its steps, counted from 0 as the code counts them:\n{steps}\n\nIts code:\n\n```js\n{part.code}\n```\n\n"
+            "Find the mistake, fix it, and hand the whole part in again with submit_code_animation: the code, and its steps and statements, "
+            "which may stay as they were (give each statement its source again). Leave view.side out.\n\n"
+            f"{ANIMATION_GUIDE}"
+        )
+        fixed = self._work(task, SUBMIT_PART_TOOLS["code_animation"], lambda raw: self._accept_part(brief, item, raw), stage=f"repair {part.id}", brief=brief, doing=f"Fixing the animation in “{part.title}”")
+        assert isinstance(fixed, CodeAnimation)
+        return fixed
 
     def _source(self, brief: Brief, evidence: Any, path: str, problems: list[str], found: list[Checked] | None = None, said: str = "") -> dict | None:
         """Turn the agent's evidence for a statement into a session source, or record why it is not good enough.
@@ -638,7 +702,9 @@ class Agent:
                     found.append(Checked("atlas", quote.strip(), article=evidence["article"], said=said))
                 return {"type": "atlas", "article": evidence["article"], "url": article.url}
             return None
-        problems.append(f"{path}.type: must be atlas, notes or model")
+        if kind == "tutor":
+            return {"type": "tutor"}
+        problems.append(f"{path}.type: must be atlas, notes, model or tutor")
         return None
 
     def _with_sources(self, brief: Brief, value: Any, path: str, problems: list[str], found: list[Checked] | None = None) -> Any:
@@ -649,6 +715,9 @@ class Agent:
             return value
         if "text" in value and "source" in value:
             source = self._source(brief, value["source"], f"{path}.source", problems, found, said=str(value["text"]))
+            # Nothing checks what the tutor says from its own knowledge, so a number it remembers must not get in that way.
+            if source == {"type": "tutor"} and _LENGTH.search(str(value["text"])):
+                problems.append(f"{path}.text: gives a length, which can't come from your own knowledge; measure it with the tools and use source type model, or leave the number out")
             return {"text": value["text"], "source": source or {"type": "model"}}
         return {key: self._with_sources(brief, item, f"{path}.{key}", problems, found) for key, item in value.items()}
 
@@ -720,6 +789,14 @@ class Agent:
             ]
         if isinstance(part, MultipleChoice):
             problems += _gives_away(part) + _overlapping_options(part)
+        if isinstance(part, CodeAnimation) and not problems:
+            # Only code that passed everything else is run: a trial takes a second or so.
+            problems += self._try_code(part)
+        if isinstance(part, (Demonstration, Pulse, DamageSlider)) and not MIN_TEACHING_STATEMENTS <= len(part.statements) <= MAX_TEACHING_STATEMENTS:
+            problems.append(
+                f"part.statements: there are {len(part.statements)}; give {MIN_TEACHING_STATEMENTS} to {MAX_TEACHING_STATEMENTS}. "
+                "These are the student's notes on what is on screen: where it runs, what it supplies or does, and what goes wrong. Each needs its source; what no text says, say from your own knowledge with source type tutor."
+            )
         if not problems:
             part, seeing = self._settle_view(part)
             problems += seeing
@@ -729,6 +806,23 @@ class Agent:
             part = _shuffled(part)
         self._note(brief, found)
         return part
+
+    def _try_code(self, part: CodeAnimation) -> list[str]:
+        """What is wrong with an animation's code, found by reading it for names it may not use and then by running it."""
+        if len(part.code) > MAX_AGENT_CODE_CHARS:
+            return [f"part.code: is {len(part.code):,} characters long; keep it under {MAX_AGENT_CODE_CHARS:,}. Shorten it: fewer special cases, one table of steps, shared helpers."]
+        named = forbidden_names(part.code)
+        if named:
+            return [
+                f"part.code: uses {', '.join(named)}, which an animation may not. Only `lumen`, `THREE` and plain JavaScript are there; keep time with `t`, `dt` and `lumen.stepTime`. "
+                "If it is a name of your own, call it something else."
+            ]
+        for stage in (f"part {part.id}", f"repair {part.id}"):
+            self.progress.step(stage, "Trying the animation out, step by step")
+        # The notes go along for the log only: a step whose notes name structures it doesn't show is logged, not sent back.
+        found = self.trial(part.code, [step.seconds for step in part.steps], self.region, notes=[[statement.text for statement in step.statements] for step in part.steps])
+        # None: it could not be tried here (no Node). The browser will report a mistake, and `repair` gets one go at it.
+        return [f"part.code: {problem}" for problem in found or []]
 
     def _ungroup(self, ids: Any) -> Any:
         """A list of ids with each group replaced by the structures in it, which is what framing or tinting a group means.
@@ -809,7 +903,7 @@ class Agent:
             f"{self._background(brief)}\n\n"
             + (" ".join(context) + "\n" if context else "")
             + f"The student says: {text}\n\n"
-            "Answer them with answer_student, briefly and in plain words. Look things up first; every statement needs a source, as in a part. "
+            "Answer them with answer_student, briefly and in plain words. Look things up first; every statement says where it comes from, as in a part, and what no text says you may answer from your own knowledge. "
             "If they point at something (\"this\", \"here\"), they mean what they have selected. "
             "Select structures with point_to when it helps them see what you mean. "
             "If they ask to go another way (another topic, more practice, skip ahead, something easier), or their question shows the plan no longer fits, "
@@ -887,6 +981,9 @@ class Agent:
             extra = raw.get("part") if isinstance(raw.get("part"), dict) else {}
             if raw.get("action") != "insert" or extra.get("kind") not in SUBMIT_PART_TOOLS or not str(extra.get("title", "")).strip():
                 raise _Rejected(['action must be "continue", or "insert" with a part that has a title, a kind and an intent'])
+            # The student is waiting mid-session, and an animation takes minutes to build; a plan also holds one at most.
+            if extra["kind"] == "code_animation":
+                raise _Rejected(["part.kind: an extra part can't be a code_animation, which takes too long to build while the student waits; show the point with a demonstration or a pulse, or ask an easier question"])
             title = str(extra["title"]).strip()
             taken = {item.part_id for item in brief.plan}
             part_id = next(c for c in (f"{EXTRA_PREFIX}{n}-{_slug(title)}" for n in range(1, 99)) if c not in taken)

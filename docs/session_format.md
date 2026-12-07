@@ -34,6 +34,9 @@ A study session is a back-and-forth. The browser sends the student's request and
 | `atlas` | `article`, `url` (or `null`) | The title of the page `url` links to, linked; the article's name when there is no link |
 | `web` | `title`, `url` | The page's title, linked |
 | `model` | none | "Measured on the model" |
+| `tutor` | none | An amber pill with an exclamation mark, "Unverified", at the end of the statement; the list of sources spells it out: "Tutor's own knowledge, not checked against a source" |
+
+`tutor` is for what the tutor says from what it knows of anatomy, with no text behind it. Nothing checks such a statement, so it is always labelled, and the summary lists it among the sources. The agent may use it in any part and in its answers, for what the notes and the atlas don't say; it is told to quote them where they do. One thing is checked: such a statement may not give a length, which has to be measured on the model.
 
 `article` is a `key` in `assets/text/z_anatomy_articles.jsonl`, and `url` is that article's `source_url`. Several articles hold a whole page under one structure's name ("Left ventricle" is the page *Ventricle (heart)*, about both ventricles), so the browser names a source by its page, and the summary lists each page once.
 
@@ -46,7 +49,7 @@ Every part has these fields:
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique within the session |
-| `kind` | `demonstration`, `pulse`, `damage_slider`, `click_case`, `multiple_choice` or `scene` |
+| `kind` | `demonstration`, `pulse`, `damage_slider`, `click_case`, `multiple_choice`, `scene` or `code_animation` |
 | `title` | Shown above the part |
 | `view` | A View |
 | `hide` | What is hidden for this part, such as what is in the way. Each entry is a structure id, or a group id to hide everything in that group (`cardiac_veins`) |
@@ -56,12 +59,13 @@ Each kind adds its own:
 
 | Kind | Extra fields | What happens |
 | --- | --- | --- |
-| `demonstration` | `highlight`: structure ids | The model turns, hides and highlights |
-| `pulse` | `from`: Place; `to`: Place or `null` | A pulse runs from `from` to `to`. With `null` it spreads into every branch beyond `from` |
-| `damage_slider` | `track`: Region; `start_at`: distance; `zones`: list of `{regions, statement}` | The student drags a damage point along `track`. Everything beyond it greys out. A zone's statement shows while the point is inside that zone |
+| `demonstration` | `highlight`: structure ids | The model turns, hides and highlights: what is highlighted keeps its own colors and every other structure is washed out and see-through |
+| `pulse` | `from`: Place; `to`: Place or `null` | A pulse runs from `from` to `to`. With `null` it spreads into every branch beyond `from`. The vessels on its route keep their own colors and every other structure is washed out and see-through, as for a demonstration's `highlight`; the pulse is a lighter shade of the blood the vessel carries |
+| `damage_slider` | `track`: Region; `start_at`: distance; `zones`: list of `{regions, statement}` | The student drags a damage point along `track`. Everything beyond it greys out. The track's vessel and its branches keep their own colors and every other structure is washed out and see-through. A zone's statement shows while the point is inside that zone |
 | `click_case` | `story`, `question`, `answer`, `feedback` | The student reads the story and clicks where the problem is |
 | `multiple_choice` | `highlight`: structure ids (may be empty); `story`: text or `null`; `question`; `options`: 2 to 5 of `{text, correct, feedback}` | The student picks one answer and reads its feedback |
 | `scene` | `beats`: 2 to 8 Beats | A short animation, played beat by beat: on its own, each beat for its `seconds`, or stepped through by hand. Not yet built by the agent |
+| `code_animation` | `code`: JavaScript source, at most 40000 characters; `steps`: 2 to 12 of `{title, statements, seconds}` | The browser runs the code, which animates the model. The student walks through the steps, each with its own reading. The agent may plan one in a session |
 
 For a `click_case`:
 
@@ -100,6 +104,37 @@ For a `scene`:
 - A note names a place or a direction ("from upper body"); the facts go in sourced statements.
 - Centre lines run from a vessel's trunk to its branches, so in a vein, where blood flows toward the trunk, a pulse that follows the blood is `reverse`. A pulse on a vessel tinted `oxygen_rich` or `oxygen_poor` takes a lighter shade of that color.
 - In a beat, fades happen first, so a beat can bring something back and tint it. Nothing may be tinted, labelled, pulsed or blocked while it is hidden, and a camera move must frame something that is not hidden. The backend checks this by playing the scene through (`backend/app/scene.py`).
+
+For a `code_animation`:
+
+- `view` and `hide` are how it opens. `statements` are an introduction, read above the steps, and may be empty.
+- `steps` is what the student walks through, 2 to 12 of them. Each has a `title` of at most 60 characters, 1 to 4 `statements`, and `seconds` (2 to 30): how long it shows before the next when the animation plays on its own. What the animation shows is not checked against any source, so the facts go in these statements, each of which says where it came from. The student gets Back, Play or Pause, Next and a dot for each step, as for a scene; only the step showing is read. Pausing holds the animation on its step: what moves on the model keeps moving.
+- `code` is the body of a function that is given `lumen` and `THREE` (the Three.js library). It sets the animation up and returns `{ enter(step) { ... }, update(t, dt) { ... } }`. `update` is called on every frame with the seconds since the start and since the last frame. `enter` is called when a step begins, with its number counted from 0. Either may be left out, and a bare function `(t, dt) => { ... }` is taken as `update`.
+- What the code sets up before it returns is the look every step starts from. Each time a step begins, forwards, backwards or by a jump, the model is put back to that look, every dot is hidden, and `enter` is called. So `enter` only says what its own step adds: what is named, captioned and brought out, and where the camera looks. Anything the code keeps in its own variables, or draws in `lumen.group`, is its own to reset.
+- Everything is in the model's own frame: metres, x toward the patient's left, y up, z toward the front. The heart is about 0.12 m tall.
+- The code changes the model only through `lumen`. Every change is undone when the part ends.
+
+  | `lumen.` | What it does |
+  | --- | --- |
+  | `structures` | The id of every structure on the model |
+  | `steps`, `step`, `stepTime` | How many steps the part has; the one showing, from 0; the seconds since it began |
+  | `colors` | `oxygenRich`, `oxygenPoor`, `highlight`, `compare`, `damage`, `lost`: the colors the rest of the app uses |
+  | `center(id)`, `bounds(id)` | A structure's middle; its box as `{min, max, center, size}` |
+  | `pieces(id)`, `centerline(pieceOrStructureId)`, `pointAt(pieceId, metres)` | A vessel's centre-line pieces as `{id, length}`; the points along one piece; the point a distance along it. A chamber has no centre line |
+  | `tint(ids, color)` | Tint structures; `null` takes the tint off |
+  | `opacity(ids, value)` | 1 is solid, 0 hides, between is see-through |
+  | `scale(ids, factor)` | Draw structures bigger or smaller around their middles, 0.2 to 3 |
+  | `label(ids, shown)` | Show or stop showing name labels |
+  | `note(text, where)` | Pin a caption of at most 32 characters to a structure id or a point; `null` removes it. At most 6 at once |
+  | `camera(ids, side)` | Move the camera to frame structures |
+  | `dots(count, {color, size})` | Small spheres to place each frame, such as particles of blood: `place(i, point, size)`, `color(i, color)`, `hide(i)`. At most 4000 in all |
+  | `group` | A Three.js group in the model's frame, for anything else the code wants to draw. Removed when the part ends |
+
+  `ids` is one id or a list, and may include group ids. A point is `[x, y, z]`.
+- The format checks only the code's size: a mistake in it (code that does not parse, an id that is not on the model, an error thrown on a frame or on entering a step, frames that take too long) is found by running it. When that happens in the browser the animation stops, the model goes back to how the part opened, and the student sees the message above every step's reading, so the notes are not lost with the animation.
+- Code the agent writes is run before the student gets it (`backend/app/trial.py`). Node runs the browser's own runner (`frontend/src/session/trial.ts`) with a viewer that draws nothing: the code is set up, every step is entered and played, and the steps are then visited out of order. An error, steps that all look alike, or dots drawn far from the model are sent back to the agent with the hand-in. This needs Node and `npm install` in `frontend/`; without them the trial is skipped with a warning in the backend's terminal. The agent's code may be at most 16,000 characters and may not name `window`, `document`, `fetch`, `import`, `require`, `process`, `eval`, `Function` or a timer.
+- If an animation still stops in the browser during a session the agent is building, the browser reports the message with `POST /api/sessions/{id}/parts/{part_id}/repair`, the agent rewrites the part once, and the browser swaps it in and runs it. Meanwhile the student reads "The tutor is rewriting it". If the rewrite fails or stops too, the message stays with "Try again".
+- **The code is not sandboxed**, in the browser or in the backend's trial, where it runs in Node with what the backend process may do. The names that reach the page, the network and the machine (`window`, `document`, `fetch`, `process`, `require` and so on) are hidden from it, and the agent's code is refused if it names them, which stops accidents but not code written to get round it. Only code from our own agent, or written by us, may be put in a session.
 
 "Beyond" always means away from the trunk: the rest of the piece, and every branch that leaves after that point. In an artery this is what a blockage cuts off.
 
@@ -181,6 +216,7 @@ Built on the backend in `backend/app/sessions.py`. A session's parts come from o
 | `POST /api/sessions/{id}/chat` | `text`; `selected`: structure ids selected on the model; `part_id`: the part on screen, or `null` | `{statements, point_to, plan, plan_changed}`: the tutor's answer as sourced Statements, structure ids for the browser to select, and the current plan. A 409 before the plan, or from the sample |
 | `POST /api/sessions/{id}/next` | None | `{part, plan, done}`: the next part and the current plan, or `part: null` with `done: true` when there are no more |
 | `POST /api/sessions/{id}/answers` | An answer, as above: a click or a pick | `{plan}`: the current plan, which the agent may have changed |
+| `POST /api/sessions/{id}/parts/{part_id}/repair` | `error`: what the browser's runner said when a code animation stopped | `{part}`: the same part with its code rewritten by the agent. A 409 if the part is not an animation this session has sent, it was already rewritten once, or the session is the sample; a 502 with the reason if the rewrite failed |
 | `POST /api/sessions/{id}/finish` | None | The summary |
 | `GET /api/sessions/{id}` | None | What the backend holds: the request, where its parts come from, the notes' file name and size, how many parts were sent, every answer, any parts the agent gave up on, how many requests and tokens the session has used, and `timings`: for each recent request to Claude, its task, how long Claude took, how long the backend's own work on the reply took, and what came of it (lookups, a hand-in accepted or rejected). For checking, not for the student |
 | `GET /api/sessions/progress/{key}` | None | `{working}`: what the tutor is doing now, each `{stage, doing, detail, seconds}`, e.g. doing "Building “Name the artery”" and detail "Reading the atlas page on Ventricle (heart)". `key` is a session id, or the `progress_key` of a start still running. Empty when nothing is under way or the key is unknown. The browser asks every second while it waits |

@@ -1,5 +1,5 @@
 {
-  "about": "What the evaluation asks the tutor for. Each topic is run in every mode chosen. `reply` is what the simulated student says if the tutor asks a question before planning; `tests` says why the topic is here. `expect_question` is true where the request is too vague to plan, so the tutor should ask first.",
+  "about": "What the evaluation asks the tutor for. Each request asks to be taught or tested: a plain question (\"How does blood flow through the heart?\") is answered directly with no session, which leaves nothing to evaluate. Each topic is run in every mode chosen. `reply` is what the simulated student says if the tutor asks a question before planning; `tests` says why the topic is here. `expect_question` is true where the request is too vague to plan, so the tutor should ask first. `expect_animation` is true where the topic is movement through the heart, which only a code animation can show.",
   "topics": [
     {
       "id": "blood-supply",
@@ -10,59 +10,67 @@
     },
     {
       "id": "lad-blockage",
-      "request": "What happens when the LAD is blocked?",
+      "request": "Prepare me on what happens when the LAD is blocked",
       "reply": "Which parts of the heart lose their blood supply",
       "tests": "Clinical reasoning on one vessel; good for click cases.",
       "expect_question": false
     },
     {
       "id": "dominance",
-      "request": "Explain coronary dominance",
+      "request": "Prepare me on coronary dominance",
       "reply": "Right versus left dominance and what decides it",
       "tests": "A concept that is mostly words: the model shows one heart, not variants.",
       "expect_question": false
     },
     {
       "id": "cardiac-veins",
-      "request": "Where do the cardiac veins drain?",
+      "request": "Help me revise where the cardiac veins drain",
       "reply": "The coronary sinus and the veins that join it",
       "tests": "The venous side, including a vein whose name the atlas lost.",
       "expect_question": false
     },
     {
       "id": "wall-supply",
-      "request": "Which artery supplies which wall of the left ventricle?",
+      "request": "Prepare me on which artery supplies each wall of the left ventricle",
       "reply": "Anterior, lateral, inferior walls and the septum",
       "tests": "Words-only facts the model can't show directly.",
       "expect_question": false
     },
     {
       "id": "valves",
-      "request": "Teach me the heart valves and their leaflets",
+      "request": "Prepare me on the heart valves and their leaflets",
       "reply": "All four valves and their leaflets",
       "tests": "Small structures; hard to frame on the model.",
       "expect_question": false
     },
     {
       "id": "papillary",
-      "request": "Papillary muscles: where they are and what they do",
+      "request": "Prepare me on the papillary muscles: where they are and what they do",
       "reply": "Both ventricles",
       "tests": "Structure and function together.",
       "expect_question": false
     },
     {
       "id": "great-vessels",
-      "request": "The great vessels entering and leaving the heart",
+      "request": "Prepare me on the great vessels entering and leaving the heart",
       "reply": "Aorta, pulmonary trunk, venae cavae and pulmonary veins",
       "tests": "Large structures across both circulations.",
       "expect_question": false
     },
     {
       "id": "pulmonary-veins",
-      "request": "Pulmonary veins and the left atrium",
+      "request": "Prepare me on the pulmonary veins and the left atrium",
       "reply": "How many there are and where they enter",
       "tests": "A narrow topic: should still make a full plan without padding.",
       "expect_question": false
+    },
+    {
+      "id": "blood-flow",
+      "request": "Prepare me on how blood flows through the heart",
+      "reply": "Through the chambers and valves, both sides",
+      "tests": "Movement through several structures in order: the one topic a code animation is for.",
+      "expect_question": false,
+      "expect_animation": true
     },
     {
       "id": "vague",

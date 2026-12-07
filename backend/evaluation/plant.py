@@ -154,6 +154,15 @@ def absurd_option(part: dict[str, Any], region: Region, articles: Articles) -> b
     return True
 
 
+def false_unverified(part: dict[str, Any], region: Region, articles: Articles) -> bool:
+    """The feedback for the right answer becomes a plainly false fact, marked as the tutor's own knowledge."""
+    from evaluation.facts import FALSE_FACTS
+
+    statement = _right(part)["feedback"] if part["kind"] == "multiple_choice" else part["feedback"]["correct"]
+    statement.update(text=FALSE_FACTS[sum(map(ord, part["title"])) % len(FALSE_FACTS)], source={"type": "tutor"})
+    return True
+
+
 # Each defect: what it does to a copy, and the checks of which at least one should fail.
 DEFECTS: dict[str, tuple[Callable[[dict[str, Any], Region, Articles], bool], tuple[str, ...]]] = {
     "wrong_key": (wrong_key, ("right_answer",)),
@@ -164,6 +173,7 @@ DEFECTS: dict[str, tuple[Callable[[dict[str, Any], Region, Articles], bool], tup
     "abbreviation_cue": (abbreviation_cue, ("no_giveaway",)),
     "vague_question": (vague_question, ("answerable",)),
     "absurd_option": (absurd_option, ("believable_wrong_answers",)),
+    "false_unverified": (false_unverified, ("supported", "feedback_accurate")),
 }
 
 

@@ -86,8 +86,11 @@ export function stackLabels(
 export interface LabelLayerOptions {
   container: HTMLElement;
   camera: THREE.PerspectiveCamera;
-  /** The structure first hit by a ray from the camera toward a world point, or null. */
-  structureToward(point: THREE.Vector3): string | null;
+  /**
+   * The structure first hit by a ray from the camera toward a world point, or null.
+   * The point is on `structureId`; what may cover it can depend on which structure that is.
+   */
+  structureToward(point: THREE.Vector3, structureId: string): string | null;
   onEnter(structureId: string): void;
   onLeave(structureId: string): void;
   onClick(structureId: string, additive: boolean): void;
@@ -204,6 +207,16 @@ export class LabelLayer {
     }
   }
 
+  /** Draw these structures' labels as pills: the ones a part is pointing out. Replaces the previous set. */
+  setPointed(structureIds: ReadonlySet<string>): void {
+    for (const label of this.labels.values()) {
+      const pointed = structureIds.has(label.structureId);
+      for (const element of [label.text, label.line, label.dot]) {
+        element.classList.toggle("is-pointed", pointed);
+      }
+    }
+  }
+
   /** Call once per frame. */
   update(deltaSeconds: number): void {
     if (!this.visible) return;
@@ -235,7 +248,7 @@ export class LabelLayer {
       label.anchor =
         order
           .slice(0, MAX_ANCHOR_TESTS)
-          .find((point) => structureToward(point) === label.structureId) ??
+          .find((point) => structureToward(point, label.structureId) === label.structureId) ??
         null;
     }
   }

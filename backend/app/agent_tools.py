@@ -15,6 +15,7 @@ from typing import Any
 from app import measure, notes
 from app.articles import Articles
 from app.region import Region
+from app.session_schemas import MAX_STEP_SECONDS, MAX_STEP_STATEMENTS, MAX_STEP_TITLE_CHARS, MAX_STEPS, MIN_STEP_SECONDS, MIN_STEPS
 
 READ_LIMIT = 8000  # characters of an article returned by read_article
 
@@ -175,9 +176,9 @@ def run_lookup(name: str, args: dict[str, Any], region: Region, articles: Articl
 
 _EVIDENCE = {
     "type": "object",
-    "description": "Where the statement comes from. atlas: give `article` and `quote`. notes: give `fact`, or `page` and `quote`. model: for something measured with the tools, give nothing more.",
+    "description": "Where the statement comes from. atlas: give `article` and `quote`. notes: give `fact`, or `page` and `quote`. model: for something measured with the tools, give nothing more. tutor: for what you know of anatomy yourself and no text you have says, give nothing more.",
     "properties": {
-        "type": {"type": "string", "enum": ["atlas", "notes", "model"]},
+        "type": {"type": "string", "enum": ["atlas", "notes", "model", "tutor"]},
         "article": {"type": "string", "description": "atlas only: the article's key, as search_articles gives it"},
         "quote": {"type": "string", "description": "atlas, or notes with `page`: one or two sentences copied word for word from the article or the page that say what the statement says"},
         "fact": {"type": "integer", "description": "notes only: the number of a fact listed from the student's notes"},
@@ -187,7 +188,7 @@ _EVIDENCE = {
 }
 _STATEMENT = {
     "type": "object",
-    "properties": {"text": {"type": "string", "description": "One or two plain sentences for the student."}, "source": _EVIDENCE},
+    "properties": {"text": {"type": "string", "description": "One to three plain sentences for the student that state a specific fact, not a summary."}, "source": _EVIDENCE},
     "required": ["text", "source"],
 }
 _STATEMENTS = {"type": "array", "items": _STATEMENT}
@@ -305,6 +306,37 @@ SUBMIT_PART_TOOLS: dict[str, dict[str, Any]] = {
             "required": ["title", "view", "hide", "highlight", "story", "question", "options"],
         },
     },
+    "code_animation": {
+        "name": "submit_code_animation",
+        "description": (
+            "Hand in a code animation: JavaScript that animates the model, and the steps the student walks through, each with its own statements. "
+            "The code is run through every step before it is accepted, and what goes wrong is sent back."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                **_COMMON,
+                "statements": {**_STATEMENTS, "description": "An introduction read above the steps: one or two statements, or none."},
+                "steps": {
+                    "type": "array",
+                    "minItems": MIN_STEPS,
+                    "maxItems": MAX_STEPS,
+                    "description": "The stages of the animation, in order. Step i here is step i in the code, counted from 0.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string", "description": f"A few words naming this stage, at most {MAX_STEP_TITLE_CHARS} characters."},
+                            "statements": {**_STATEMENTS, "minItems": 1, "maxItems": MAX_STEP_STATEMENTS, "description": "What the student reads while this step shows."},
+                            "seconds": {"type": "number", "description": f"How long the step shows before the next when playing on its own, {MIN_STEP_SECONDS:g} to {MAX_STEP_SECONDS:g}."},
+                        },
+                        "required": ["title", "statements", "seconds"],
+                    },
+                },
+                "code": {"type": "string", "description": "The body of a function given `lumen` and `THREE`, which returns { enter(step), update(t, dt) }."},
+            },
+            "required": ["title", "view", "hide", "statements", "steps", "code"],
+        },
+    },
 }
 
 _PART_KINDS = list(SUBMIT_PART_TOOLS)
@@ -383,7 +415,7 @@ ASK_STUDENT_TOOL: dict[str, Any] = {
 ANSWER_STUDENT_TOOL: dict[str, Any] = {
     "name": "answer_student",
     "description": (
-        "Answer what the student just said during the session. Every statement needs a source, as in a part. "
+        "Answer what the student just said during the session. Every statement says where it comes from, as in a part. "
         "Change the plan only when they ask to go another way or what they said shows the plan no longer fits."
     ),
     "input_schema": {

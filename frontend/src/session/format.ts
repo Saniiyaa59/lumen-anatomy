@@ -16,7 +16,9 @@ export type Source =
   | { type: "atlas"; article: string; url: string | null }
   | { type: "web"; title: string; url: string }
   /** Measured on the 3D model itself, e.g. a length. */
-  | { type: "model" };
+  | { type: "model" }
+  /** Written by the tutor from what it knows of anatomy. Not checked against any text, and shown as such. */
+  | { type: "tutor" };
 
 /**
  * What to call an atlas source when showing it: the title of the page it links
@@ -202,9 +204,39 @@ export interface Scene extends PartBase {
   beats: Beat[];
 }
 
-export type Part = Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice | Scene;
+/** Limits on a code animation, as in backend/app/session_schemas.py. */
+export const MAX_CODE_CHARS = 40000;
+export const MIN_STEPS = 2;
+export const MAX_STEPS = 12;
+export const MAX_STEP_TITLE_CHARS = 60;
+export const MAX_STEP_STATEMENTS = 4;
+export const MIN_STEP_SECONDS = 2;
+export const MAX_STEP_SECONDS = 30;
 
-export const PART_KINDS = ["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene"] as const satisfies readonly Part["kind"][];
+/** One step of a code animation: what the student reads while the code shows that step. */
+export interface AnimationStep {
+  title: string;
+  statements: Statement[];
+  /** How long the step plays before the next one, when the animation plays on its own. */
+  seconds: number;
+}
+
+/**
+ * An animation written as JavaScript for this session, played by session/animation.ts,
+ * which says what the code is given and what it must return. `view` and `hide` are how
+ * the part opens; the code takes it from there. The student walks through `steps`: the
+ * code is told which one is showing and each has its own statements. The part's own
+ * `statements` are an introduction and may be empty.
+ */
+export interface CodeAnimation extends PartBase {
+  kind: "code_animation";
+  code: string;
+  steps: AnimationStep[];
+}
+
+export type Part = Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice | Scene | CodeAnimation;
+
+export const PART_KINDS = ["demonstration", "pulse", "damage_slider", "click_case", "multiple_choice", "scene", "code_animation"] as const satisfies readonly Part["kind"][];
 
 /** A multiple-choice question has two to five options. */
 export const MIN_OPTIONS = 2;
@@ -413,9 +445,10 @@ class Check {
         this.link(fields, path);
         break;
       case "model":
+      case "tutor":
         break;
       default:
-        this.fail(`${path}.type`, 'must be "notes", "atlas", "web" or "model"');
+        this.fail(`${path}.type`, 'must be "notes", "atlas", "web", "model" or "tutor"');
     }
   }
 
@@ -530,6 +563,13 @@ class Check {
       case "scene":
         this.scene(fields, path);
         break;
+      case "code_animation": {
+        // Only the size of the code is checked here: whether it runs is found out by running it.
+        const code = this.text(fields, "code", path);
+        if (code !== null && code.length > MAX_CODE_CHARS) this.fail(`${path}.code`, `is ${code.length} characters long; the most allowed is ${MAX_CODE_CHARS}`);
+        this.animationSteps(fields, path);
+        break;
+      }
       default:
         this.fail(`${path}.kind`, `must be one of ${PART_KINDS.join(", ")}`);
     }
@@ -586,6 +626,31 @@ class Check {
       }
     });
     if (total > MAX_SCENE_SECONDS) this.fail(`${path}.beats`, `last ${total} s; a scene may last at most ${MAX_SCENE_SECONDS} s`);
+  }
+
+  private animationSteps(fields: Fields, path: string): void {
+    const steps = this.list(fields, "steps", path);
+    if (Array.isArray(fields.steps) && (steps.length < MIN_STEPS || steps.length > MAX_STEPS)) {
+      this.fail(`${path}.steps`, `must have ${MIN_STEPS} to ${MAX_STEPS} steps`);
+    }
+    steps.forEach((step, i) => {
+      const stepPath = `${path}.steps[${i}]`;
+      const stepFields = this.object(step, stepPath);
+      if (!stepFields) return;
+      const title = this.text(stepFields, "title", stepPath);
+      if (title !== null && title.length > MAX_STEP_TITLE_CHARS) {
+        this.fail(`${stepPath}.title`, `is ${title.length} characters long; the most allowed is ${MAX_STEP_TITLE_CHARS}`);
+      }
+      const statements = this.list(stepFields, "statements", stepPath);
+      if (Array.isArray(stepFields.statements) && (statements.length < 1 || statements.length > MAX_STEP_STATEMENTS)) {
+        this.fail(`${stepPath}.statements`, `must have 1 to ${MAX_STEP_STATEMENTS} statements`);
+      }
+      statements.forEach((statement, j) => this.statement(statement, `${stepPath}.statements[${j}]`));
+      const seconds = this.number(stepFields, "seconds", stepPath);
+      if (seconds !== null && (seconds < MIN_STEP_SECONDS || seconds > MAX_STEP_SECONDS)) {
+        this.fail(`${stepPath}.seconds`, `must be ${MIN_STEP_SECONDS} to ${MAX_STEP_SECONDS}`);
+      }
+    });
   }
 
   private sceneAction(value: unknown, path: string): void {

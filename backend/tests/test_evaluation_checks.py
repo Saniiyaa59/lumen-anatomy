@@ -38,7 +38,7 @@ TEACH = [part("demonstration", "Show it"), part("multiple_choice", "Name it"), p
 def test_a_good_teach_session_passes_every_rule_that_applies():
     checked = check_session(record(TEACH), TOPIC)
     assert checked["problems"] == []
-    assert {rule for rule, passed in checked["rules"].items() if passed is None} == {"quiz_mostly_questions", "exam_only_questions", "asked_when_vague", "varied_stories"}
+    assert {rule for rule, passed in checked["rules"].items() if passed is None} == {"quiz_mostly_questions", "exam_only_questions", "asked_when_vague", "varied_stories", "animation_when_expected", "animations_run"}
     assert checked["numbers"]["question_share"] == 0.67 and checked["numbers"]["right_positions"] == [0]
 
 

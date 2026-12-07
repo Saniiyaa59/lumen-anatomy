@@ -16,18 +16,36 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any
 
-from evaluation.checks import RULES, check_session
+from app.region import get_region
+from app.trial import run_trial, unshown_steps
+from evaluation.checks import RULES, Retrial, check_session
 from evaluation.run import MODES, RUNS_DIR, load_topics
 
 
-def load_run(folder: Path) -> list[dict[str, Any]]:
-    """The check of every session in a run folder, in the order they ran."""
+def node_retrial() -> Retrial:
+    """Runs a saved animation through app/trial.py, the same Node trial the backend gives it before the student sees it,
+    and compares what each step shows with what its notes name."""
+    region = get_region()
+
+    def retrial(part: dict[str, Any]) -> dict[str, Any] | None:
+        result = run_trial(part["code"], [step["seconds"] for step in part["steps"]], region)
+        if result is None:
+            return None
+        notes = [[statement["text"] for statement in step["statements"]] for step in part["steps"]]
+        unshown = [{**step, "named": [region.name_of(i) for i in step["named"]], "shown": [region.name_of(i) for i in step["shown"]]} for step in unshown_steps(notes, result.steps, region)]
+        return {"problems": result.problems, "unshown": unshown}
+
+    return retrial
+
+
+def load_run(folder: Path, retrial: Retrial | None = None) -> list[dict[str, Any]]:
+    """The check of every session in a run folder, in the order they ran. Animations are run again with `retrial` if given."""
     topics = {topic["id"]: topic for topic in load_topics()}
     results = []
     for line in (folder / "runs.jsonl").read_text().splitlines():
         entry = json.loads(line)
         record = json.loads((folder / entry["file"]).read_text())
-        result = check_session(record, topics.get(record["job"]["topic"]))
+        result = check_session(record, topics.get(record["job"]["topic"]), retrial)
         result["file"] = entry["file"]
         results.append(result)
     return results
@@ -106,6 +124,8 @@ def write_report(folder: Path, results: list[dict[str, Any]]) -> str:
     else:
         lines.append("No multiple-choice questions in this run.")
 
+    lines += animation_section(results)
+    lines += unverified_section(folder, results)
     lines += quality_section(folder)
 
     # Problems
@@ -117,6 +137,72 @@ def write_report(folder: Path, results: list[dict[str, Any]]) -> str:
         lines.append(f"- **{result['file']}**")
         lines += [f"  - {problem}" for problem in result["problems"]]
     return "\n".join(lines) + "\n"
+
+
+def animation_section(results: list[dict[str, Any]]) -> list[str]:
+    """Code animations: how often the tutor made one, what building it took, and whether the code runs."""
+    numbers = [result["numbers"] for result in results]
+    made = sum(n["animations"] for n in numbers)
+    lines = ["", "## Code animations", ""]
+    if not made and not sum(n["animations_planned"] for n in numbers):
+        return lines + ["None planned in this run."]
+    seconds = [value for n in numbers for value in n["animation_seconds"]]
+    steps = [value for n in numbers for value in n["animation_steps"]]
+    tried = sum(n["animations_tried"] for n in numbers)
+    running = sum(n["animations_tried"] for result, n in zip(results, numbers) if result["rules"]["animations_run"])
+    lines += ["| | |", "|---|---|"]
+    lines.append(f"| Sessions with one | {_share(sum(n['animations'] > 0 for n in numbers), len(results))} |")
+    lines.append(f"| Planned / given to the student / given up on | {sum(n['animations_planned'] for n in numbers)} / {made} / {sum(n['animations_dropped'] for n in numbers)} |")
+    lines.append(f"| Steps (median) | {median(steps):.0f} |" if steps else "| Steps (median) | – |")
+    lines.append(f"| Time to build one (median, Claude plus checks) | {median(seconds):.0f} s |" if seconds else "| Time to build one | – |")
+    lines.append(f"| Hand-ins sent back because the code failed its trial | {sum(n['animation_code_sent_back'] for n in numbers)} (of {sum(n['animation_sent_back'] for n in numbers)} sent back for any reason) |")
+    lines.append(f"| Rewritten after stopping in the browser | {sum(n['animations_repaired'] for n in numbers)} |")
+    lines.append(f"| Run again here in Node, without an error | {_share(running, tried) if tried else 'not tried (Node or frontend packages missing)'} |")
+    step_count = sum(n["animation_step_count"] for n in numbers)
+    unshown = [(result, step) for result in results for step in result["unshown"]]
+    if tried:
+        lines.append(f"| Steps whose notes name structures the step doesn't show | {_share(len(unshown), step_count)} |")
+    lines += ["", "The runner has no browser, so a fault only the real viewer shows is not seen here. "
+              "A step counts as showing a structure if it tints, labels, frames or notes it in a way not every step does; "
+              "dots are not matched to structures, and other names for a structure than the atlas's may be missed. Logged only: the backend doesn't send these back."]
+    if unshown:
+        lines += ["", "Steps flagged:", ""]
+        for result, step in unshown:
+            lines.append(f"- **{step['title']}**, step {step['step']} \"{step['step_title']}\" ({result['file']}): the notes name {', '.join(step['named'])}; "
+                         f"the step shows {', '.join(step['shown']) or 'nothing of its own'}" + (" (it draws dots, which may follow them)" if step["dots"] else "") + ".")
+    return lines
+
+
+def unverified_section(folder: Path, results: list[dict[str, Any]]) -> list[str]:
+    """Statements the tutor said from its own knowledge, marked "Unverified" for the student: how much of the session they are."""
+    lines = ["", "## Unverified statements (the tutor's own knowledge)", ""]
+    said = sum(result["numbers"]["statements"] for result in results)
+    if not said:
+        return lines + ["No statements in this run."]
+    lines += ["| Mode | Statements | Unverified | In questions' feedback |", "|---|---|---|---|"]
+    for mode in ("all", *MODES):
+        chosen = [result["numbers"] for result in results if mode == "all" or result["job"]["mode"] == mode]
+        if not chosen:
+            continue
+        total, unverified = sum(n["statements"] for n in chosen), sum(n["unverified"] for n in chosen)
+        asked, asked_unverified = sum(n["question_statements"] for n in chosen), sum(n["unverified_in_questions"] for n in chosen)
+        lines.append(f"| {mode} | {total} | {_share(unverified, total)} | {_share(asked_unverified, asked)} |")
+    lines += ["", "Nothing checks these against a text. The judge grades the ones in questions' feedback (`supported`, below); "
+              "evaluation/facts.py fact-checks the ones in teaching parts."]
+    checked_file = folder / "facts.jsonl"
+    if not checked_file.exists():
+        return lines + ["", "Teaching parts not fact-checked yet: `python -m evaluation.facts <run folder> --allow-spend`."]
+    checked = [json.loads(line) for line in checked_file.read_text().splitlines()]
+    verdicts = [(line, verdict) for line in checked for verdict in line["verdicts"]]
+    counts = Counter(verdict["verdict"] for _, verdict in verdicts)
+    lines += ["", f"Fact-checked by {', '.join(sorted({line['model'] or 'unknown' for line in checked}))}: {len(verdicts)} statements in {len(checked)} teaching parts, "
+              f"for ${sum(line['cost'] for line in checked):.2f}.", "", "| Correct | Doubtful | Wrong |", "|---|---|---|"]
+    lines.append("| " + " | ".join(_share(counts[name], len(verdicts)) for name in ("correct", "doubtful", "wrong")) + " |")
+    flagged = [(line, verdict) for line, verdict in verdicts if verdict["verdict"] != "correct"]
+    if flagged:
+        lines += ["", "Flagged:", ""]
+        lines += [f"- **{verdict['verdict']}**, in {line['title']} ({line['kind']}, {line['topic']}): {verdict['text']}  \n  {verdict['reason']}" for line, verdict in flagged]
+    return lines
 
 
 def quality_section(folder: Path) -> list[str]:
@@ -162,9 +248,10 @@ def latest_run() -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check every session in a run and write report.md.")
     parser.add_argument("folder", nargs="?", type=Path, help="a run folder; the latest in data/eval_runs if left out")
+    parser.add_argument("--no-node", action="store_true", help="don't run the animations again in Node")
     args = parser.parse_args(argv)
     folder = args.folder or latest_run()
-    report = write_report(folder, load_run(folder))
+    report = write_report(folder, load_run(folder, None if args.no_node else node_retrial()))
     (folder / "report.md").write_text(report)
     print(report)
     print(f"Written to {folder / 'report.md'}")

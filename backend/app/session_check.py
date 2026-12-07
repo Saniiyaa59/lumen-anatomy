@@ -28,6 +28,7 @@ from app.session_schemas import (
     Pulse,
     PulseAction,
     RecordedSession,
+    CodeAnimation,
     Scene,
     Source,
     Statement,
@@ -159,6 +160,12 @@ class _Check:
                 self.statement(option.feedback, f"{path}.options[{index}].feedback")
         elif isinstance(part, Scene):
             self.scene(part, path)
+        elif isinstance(part, CodeAnimation):
+            # The structures it names are inside its code, which is not read here:
+            # a wrong id shows up when the code is run.
+            for index, step in enumerate(part.steps):
+                for number, statement in enumerate(step.statements):
+                    self.statement(statement, f"{path}.steps[{index}].statements[{number}]")
 
 
 def check_part(part: Part, region: Region, articles: Articles | None = None) -> list[str]:

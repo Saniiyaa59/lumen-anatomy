@@ -51,6 +51,7 @@ from app.session_schemas import (
     ChatRequest,
     ChoiceAnswer,
     ClickCase,
+    CodeAnimation,
     MultipleChoice,
     NextReply,
     OpeningAnswer,
@@ -59,6 +60,8 @@ from app.session_schemas import (
     ProgressReply,
     Question as QuestionReply,
     RecordedSession,
+    RepairReply,
+    RepairRequest,
     ReplyRequest,
     Scope,
     SessionStart,
@@ -174,6 +177,7 @@ class AgentTutor:
         # Each gives the extra part the agent asked for, already built (or why it could not be), or None to carry on.
         self.deciding: dict[str, Future[tuple[PlannedPart, Part | AgentError] | None]] = {}
         self.dropped: list[str] = []  # parts given up on, with the reason
+        self.repaired: set[str] = set()  # animations already rewritten once after stopping in the browser
 
     def plan(self) -> list[PlanItem]:
         return [PlanItem(part_id=item.part_id, title=item.title, kind=item.kind) for item in self.brief.plan]
@@ -273,6 +277,16 @@ class AgentTutor:
         self.brief.plan[given:] = answer.new_plan
         self.prepare(given)
         return answer, True
+
+    def repair(self, part_id: str, error: str) -> Part | None:
+        """Rewrite an animation that stopped in the browser. None if it is not one the student has, or it has had its one go."""
+        index = next((i for i, part in enumerate(self.brief.built) if part.id == part_id), None)
+        if index is None or not isinstance(self.brief.built[index], CodeAnimation) or part_id in self.repaired:
+            return None
+        self.repaired.add(part_id)  # before the work: a fix that fails is not tried again either
+        fixed = self.agent.repair(self.brief, self.brief.built[index], error)
+        self.brief.built[index] = fixed
+        return fixed
 
     def summary(self, answers: list[StudentAnswer]) -> Summary:
         solid, shaky = self.agent.summarise(self.brief, answers)
@@ -456,7 +470,13 @@ def _dump(session: Session) -> dict[str, Any]:
         "learner_id": session.learner_id,
     }
     if isinstance(tutor, AgentTutor):
-        data["tutor"] = {"kind": "agent", "brief": _dump_brief(tutor.brief), "replanned": sorted(tutor.replanned), "dropped": tutor.dropped}
+        data["tutor"] = {
+            "kind": "agent",
+            "brief": _dump_brief(tutor.brief),
+            "replanned": sorted(tutor.replanned),
+            "dropped": tutor.dropped,
+            "repaired": sorted(tutor.repaired),
+        }
     elif isinstance(tutor, SampleTutor):
         data["tutor"] = {"kind": "sample", "sent": tutor.sent}
     else:
@@ -475,6 +495,7 @@ def _restore(session_id: str, data: dict[str, Any]) -> Session:
         agent_tutor = AgentTutor(make_agent(usage), _restore_brief(session_id, saved["brief"]))
         agent_tutor.replanned = set(saved["replanned"])
         agent_tutor.dropped = list(saved["dropped"])
+        agent_tutor.repaired = set(saved.get("repaired", []))  # sessions saved before animations could be repaired have none
         tutor = agent_tutor
     elif saved["kind"] == "sample":
         sample_tutor = SampleTutor(load_sample())
@@ -704,6 +725,32 @@ def next_part(session_id: str) -> NextReply:
         finally:
             _save(session_id, session)  # parts given up on and replanning count even when this request failed
         return NextReply(part=part, plan=session.tutor.plan(), done=part is None)
+
+
+@router.post("/{session_id}/parts/{part_id}/repair")
+def repair_part(session_id: str, part_id: str, body: RepairRequest) -> RepairReply:
+    """An animation's code stopped in the student's browser: have the agent rewrite it, once.
+
+    The browser calls this by itself and swaps the part in. Refused with 409 when there
+    is nothing to be done: the part is not an animation this session has sent, it has
+    already been rewritten once, or the session's parts are not written by the agent.
+    """
+    session = _find(session_id)
+    with session.lock:
+        tutor = session.tutor
+        if not isinstance(tutor, AgentTutor):
+            raise HTTPException(status_code=409, detail="This session's parts are written by hand, so there is no tutor to rewrite the animation.")
+        try:
+            fixed = tutor.repair(part_id, body.error)
+        except Exception as error:
+            raise _agent_failed(error) from None
+        finally:
+            _save(session_id, session)  # the one go is used up even when the fix failed
+        if fixed is None:
+            raise HTTPException(status_code=409, detail="The tutor has already rewritten this animation once, or it is not an animation in this session.")
+        session.sent = [fixed if part.id == part_id else part for part in session.sent]
+        _save(session_id, session)
+        return RepairReply(part=fixed)
 
 
 @router.post("/{session_id}/answers")

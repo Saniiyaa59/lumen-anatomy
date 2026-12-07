@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import sceneFixture from "../../../assets/fixtures/parts/scene_lad_blockage.json";
 import sample from "../../../assets/fixtures/sessions/coronary_arteries.json";
-import { parseSession, type Scene } from "./format.ts";
-import { currentBeat, PlayerStore } from "./player.ts";
+import { parseSession, type CodeAnimation, type Scene } from "./format.ts";
+import { currentBeat, currentStep, PlayerStore } from "./player.ts";
 import { pulseRoute, pulseStretches } from "./pulse.ts";
 import { centerlines } from "../centerlines.ts";
 import { walkScene } from "./scene.ts";
@@ -107,6 +107,27 @@ describe("playing a scene", () => {
     expect(currentBeat(player.getState())).toMatchObject({ beat: 2, paused: true });
     player.replay();
     expect(currentBeat(player.getState())).toMatchObject({ beat: 0, paused: false });
+  });
+
+  it("walks a code animation's steps the same way", () => {
+    const player = new PlayerStore(() => 0);
+    player.start(session);
+    const index = session.parts.findIndex((part) => part.kind === "code_animation");
+    const steps = (session.parts[index] as CodeAnimation).steps.length;
+    player.goTo(index);
+    expect(currentBeat(player.getState())).toBeNull();
+    expect(currentStep(player.getState())).toMatchObject({ step: 0, paused: false });
+    player.setBeat(99);
+    player.setPaused(true);
+    expect(currentStep(player.getState())).toMatchObject({ step: steps - 1, paused: true });
+    // Its place is its own: the scene before it is still on its first beat.
+    player.goTo(sceneIndex);
+    expect(currentStep(player.getState())).toBeNull();
+    expect(currentBeat(player.getState())).toMatchObject({ beat: 0, paused: false });
+    player.goTo(index);
+    expect(currentStep(player.getState())).toMatchObject({ step: steps - 1, paused: true });
+    player.replay();
+    expect(currentStep(player.getState())).toMatchObject({ step: 0, paused: false });
   });
 
   it("remembers each scene's beat when the student leaves and comes back", () => {

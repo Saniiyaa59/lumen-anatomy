@@ -6,6 +6,7 @@ import json
 from app.articles import get_articles
 from app.region import get_region
 from evaluation import grade, plant
+from evaluation.facts import FALSE_FACTS
 from evaluation.grade import items_in_run
 from tests.test_evaluation_grade import Gemini, a_grade, sample_run  # noqa: F401  sample_run is a fixture
 
@@ -36,6 +37,8 @@ def test_each_defect_changes_only_what_it_says():
     vague = planted("vague_question")
     assert (vague["story"], vague["highlight"], vague["question"]) == (None, [], "Which one is it?")
     assert planted("absurd_option")["options"][2]["text"] == "Femoral artery"
+    false = planted("false_unverified")["options"][1]["feedback"]
+    assert false["source"] == {"type": "tutor"} and false["text"] in FALSE_FACTS
     # Without a percentage the largest number moves; a statement with none is skipped.
     no_percent = copy.deepcopy(question)
     no_percent["options"][1]["feedback"]["text"] = "The trunk runs 10 to 25 mm."

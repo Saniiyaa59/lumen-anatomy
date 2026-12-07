@@ -14,7 +14,7 @@ import {
 import type { ClickPlace, SelectionStore } from "../selection/store.ts";
 import type { Side } from "../session/format.ts";
 import type { VisibilityStore } from "../visibility/store.ts";
-import { baseColor, HIGHLIGHT_COLOR, SELECTED_COLOR, STAGE_FALLBACK } from "./colors.ts";
+import { baseColor, HIGHLIGHT_COLOR, RECEDED_COLOR, SELECTED_COLOR, STAGE_FALLBACK } from "./colors.ts";
 import { LabelLayer } from "./labels.ts";
 import { NoteLayer, type PlacedNote } from "./notes.ts";
 
@@ -85,7 +85,8 @@ interface CameraMove {
 }
 
 // Draws a hovered structure bigger in the shader, without moving its geometry,
-// so picking is unaffected. A grown chamber would swallow the coronary vessels
+// so picking is unaffected. `uScale` resizes a structure the same way for an
+// animation, such as a chamber squeezing; it is 1 when nothing is animating. A grown chamber would swallow the coronary vessels
 // lying on it, so those are drawn `uSurfaceLift` closer to the camera (depth
 // only, they don't move on screen) and stay visible on top.
 const HOVER_VERTEX_PARS = /* glsl */ `
@@ -94,12 +95,13 @@ uniform vec3 uHoverCenter;
 uniform float uHoverScale;
 uniform float uHoverSwell;
 uniform float uSurfaceLift;
+uniform float uScale;
 `;
 const HOVER_VERTEX_PROJECT = /* glsl */ `
 #include <project_vertex>
-if (uHoverGrow > 0.0) {
+if (uHoverGrow > 0.0 || uScale != 1.0) {
   vec4 grown = modelMatrix * vec4(transformed, 1.0);
-  grown.xyz = uHoverCenter + (grown.xyz - uHoverCenter) * (1.0 + uHoverScale * uHoverGrow);
+  grown.xyz = uHoverCenter + (grown.xyz - uHoverCenter) * uScale * (1.0 + uHoverScale * uHoverGrow);
   grown.xyz += normalize(mat3(modelMatrix) * objectNormal) * (uHoverSwell * uHoverGrow);
   mvPosition = viewMatrix * grown;
   gl_Position = projectionMatrix * mvPosition;
@@ -131,6 +133,12 @@ const SELECTED_TINT = new THREE.Color(SELECTED_COLOR);
 const SELECTED_EMISSIVE = new THREE.Color(SELECTED_COLOR).multiplyScalar(0.3);
 const HIGHLIGHT_TINT = new THREE.Color(HIGHLIGHT_COLOR);
 const HIGHLIGHT_EMISSIVE = new THREE.Color(HIGHLIGHT_COLOR).multiplyScalar(0.25);
+const RECEDED_TINT = new THREE.Color(RECEDED_COLOR);
+/** How far a structure's color is washed out, and how solid it stays, while others are in the spotlight. */
+const RECEDED_WASH = 0.6;
+const RECEDED_OPACITY = 0.4;
+/** A structure in the spotlight glows a little in its own color. */
+const SPOTLIT_GLOW = 0.12;
 
 /** For each vertex of a vessel's mesh: which piece of the centre line it surrounds, and how far along. */
 interface VertexPlaces {
@@ -161,6 +169,15 @@ interface StructureVisual {
   targetGrow: number;
   /** How far the structure's surface moves when fully grown, in world units. 0 for the coronary vessels, which are lifted rather than covered. */
   hoverRise: number;
+  /** Shader input for an animation's resizing: 1 is the structure's own size. See `setScales`. */
+  scale: { value: number };
+}
+
+/** A structure's extent in the model's own frame, in metres. */
+export interface StructureBounds {
+  min: Point;
+  max: Point;
+  center: Point;
 }
 
 export interface HoverInfo {
@@ -225,6 +242,11 @@ export class SceneController {
   private readonly paints = new Map<string, Paint>();
   /** Structures a session is pointing out; drawn tinted, like a softer selection. */
   private highlighted: ReadonlySet<string> = new Set();
+  /**
+   * Structures a part points out by fading every other one: they keep their own colors,
+   * so an artery stays red and a vein blue, which a tint would hide.
+   */
+  private spotlit: ReadonlySet<string> = new Set();
   /** Structures a scene tints in a color of its own, such as blood red or blue, by structure. */
   private tints: ReadonlyMap<string, { color: THREE.Color; emissive: THREE.Color }> = new Map();
   /** Structures whose label a scene shows at full strength. */
@@ -377,6 +399,15 @@ export class SceneController {
     this.refreshVisuals();
   }
 
+  /**
+   * Point these structures out by washing out every other one and drawing it see-through.
+   * Replaces the previous set; an empty one puts the model back as it was.
+   */
+  setSpotlight(structureIds: Iterable<string>): void {
+    this.spotlit = new Set(structureIds);
+    this.refreshVisuals();
+  }
+
   /** Tint structures each in its own color, beside the highlighted ones. Replaces the previous set. */
   setTints(colors: ReadonlyMap<string, THREE.ColorRepresentation>): void {
     this.tints = new Map(
@@ -387,13 +418,16 @@ export class SceneController {
 
   /**
    * Show short captions on the model: each at a place on a vessel's centre line,
-   * or at the middle of a structure. Replaces the previous set; an empty list clears them.
+   * at the middle of a structure, or at a point in the model's own frame. Replaces the previous set; an empty list clears them.
    */
-  setNotes(notes: readonly { text: string; at?: { piece: string; at: number } | null; structure?: string | null }[]): void {
+  setNotes(notes: readonly { text: string; at?: { piece: string; at: number } | null; structure?: string | null; point?: Point | null }[]): void {
     const placed: PlacedNote[] = [];
     for (const note of notes) {
       let point: THREE.Vector3 | null = null;
-      if (note.at) {
+      if (note.point) {
+        // A point in the model's own frame, as an animation gives it.
+        if (this.model) point = this.model.localToWorld(new THREE.Vector3(...note.point));
+      } else if (note.at) {
         const local = centerlines.pointAt(note.at.piece, note.at.at);
         if (local && this.model) point = this.model.localToWorld(new THREE.Vector3(...local));
       } else if (note.structure) {
@@ -412,14 +446,30 @@ export class SceneController {
   /** Draw these structures' labels at full strength. Replaces the previous set. */
   setLabelled(structureIds: Iterable<string>): void {
     this.labelled = new Set(structureIds);
+    this.muteFaintLabels();
     this.refreshVisuals();
   }
 
   /** Draw these structures see-through, by opacity from 0 to 1. Every structure not named is drawn opaque. */
   setSeeThrough(opacities: ReadonlyMap<string, number>): void {
     this.seeThrough = new Map(opacities);
+    this.applyOpacity();
+    this.muteFaintLabels();
+  }
+
+  /** The structures drawn faded because others are in the spotlight. The selected ones never are. */
+  private receded(): ReadonlySet<string> {
+    // A spotlight on nothing the model has would fade the whole model for no reason.
+    if (![...this.spotlit].some((id) => this.visuals.has(id))) return new Set();
+    const selected = new Set(this.selection.getState().selected);
+    return new Set([...this.visuals.keys()].filter((id) => !this.spotlit.has(id) && !selected.has(id)));
+  }
+
+  /** Draw each structure as solid as it was asked to be, and no more solid than a receded one may be. */
+  private applyOpacity(receded: ReadonlySet<string> = this.receded()): void {
     for (const [structureId, visual] of this.visuals) {
-      const opacity = this.seeThrough.get(structureId) ?? 1;
+      const asked = this.seeThrough.get(structureId) ?? 1;
+      const opacity = receded.has(structureId) ? Math.min(asked, RECEDED_OPACITY) : asked;
       const transparent = opacity < 1;
       const { material } = visual;
       if (material.transparent !== transparent) {
@@ -430,8 +480,63 @@ export class SceneController {
       }
       material.opacity = opacity;
     }
-    // A faint structure is background: naming it would crowd out the names that matter.
-    this.labels.setMuted(new Set([...this.seeThrough].filter(([, opacity]) => opacity < FAINT_OPACITY).map(([id]) => id)));
+  }
+
+  /**
+   * A faint structure is background: naming it would crowd out the names that matter.
+   * One that was asked to be labelled keeps its name however faint it is.
+   */
+  private muteFaintLabels(): void {
+    const faint = [...this.seeThrough].filter(([id, opacity]) => opacity < FAINT_OPACITY && !this.labelled.has(id));
+    this.labels.setMuted(new Set(faint.map(([id]) => id)));
+  }
+
+  /**
+   * Draw structures bigger or smaller around their own middles: 1 is normal size,
+   * 0.9 a chamber squeezed by a tenth. Like hovering, this happens in the shader, so
+   * clicks and labels still go by the structure's real shape. Replaces the previous
+   * set; every structure not named goes back to its own size.
+   */
+  setScales(scales: ReadonlyMap<string, number>): void {
+    for (const [structureId, visual] of this.visuals) visual.scale.value = scales.get(structureId) ?? 1;
+  }
+
+  /** Where a structure is in the model's own frame (metres, the frame of the centre lines), or null if it has no mesh. */
+  boundsOf(structureId: string): StructureBounds | null {
+    const meshes = this.visuals.get(structureId)?.meshes ?? [];
+    if (meshes.length === 0) return null;
+    // A mesh's vertices are already in the model's frame, so its own bounding box is the answer.
+    const bounds = new THREE.Box3();
+    for (const mesh of meshes) {
+      mesh.geometry.computeBoundingBox();
+      bounds.union(mesh.geometry.boundingBox!);
+    }
+    const center = bounds.getCenter(new THREE.Vector3());
+    return { min: bounds.min.toArray(), max: bounds.max.toArray(), center: center.toArray() };
+  }
+
+  /**
+   * A group for an animation to draw its own objects in, such as particles of blood.
+   * It sits in the model's own frame, so a point taken from a centre line or from
+   * `boundsOf` lands on the heart. What is in it can't be hovered or clicked.
+   * Null until the model has loaded.
+   */
+  addLayer(): THREE.Group | null {
+    if (!this.model) return null;
+    const layer = new THREE.Group();
+    this.model.add(layer);
+    return layer;
+  }
+
+  /** Take an animation's group off the model and free what it drew. */
+  removeLayer(layer: THREE.Group): void {
+    layer.removeFromParent();
+    layer.traverse((object) => {
+      const drawn = object as Partial<THREE.Mesh>;
+      drawn.geometry?.dispose();
+      const materials = Array.isArray(drawn.material) ? drawn.material : drawn.material ? [drawn.material] : [];
+      materials.forEach((material) => material.dispose());
+    });
   }
 
   /**
@@ -585,6 +690,10 @@ export class SceneController {
       object.userData.structureId = structure.id;
       // A search tree over the triangles. Without it every ray tests all ~300k
       // triangles, which is too slow for the label visibility checks.
+      // Building the tree reorders the triangle list, and meshes with the same triangle
+      // list share one in the file (three of the tubes do). Each mesh gets its own, or
+      // only the last tree built would match its triangles and rays would miss the others.
+      if (object.geometry.index) object.geometry.setIndex(object.geometry.index.clone());
       object.geometry.boundsTree = new MeshBVH(object.geometry);
       object.raycast = acceleratedRaycast;
       if (structure.kind === "tube") {
@@ -692,7 +801,9 @@ export class SceneController {
       });
       const growth = HOVER_GROWTH[sizeClass];
       const surfaceLift = lifted ? this.surfaceLift : { value: 0 };
+      const scale = { value: 1 };
       material.onBeforeCompile = (shader) => {
+        shader.uniforms.uScale = scale;
         shader.uniforms.uHoverGrow = hoverGrow;
         shader.uniforms.uHoverCenter = hoverCenter;
         shader.uniforms.uHoverScale = { value: growth.scale };
@@ -726,6 +837,7 @@ export class SceneController {
         hoverCenter,
         targetGrow: 0,
         hoverRise: 0,
+        scale,
       };
       this.visuals.set(structure.id, visual);
     }
@@ -779,6 +891,8 @@ export class SceneController {
   /** Recompute every structure's color and target size from the selection and hover state. */
   private readonly refreshVisuals = () => {
     const selected = new Set(this.selection.getState().selected);
+    const receded = this.receded();
+    this.applyOpacity(receded);
     for (const [structureId, visual] of this.visuals) {
       const { material } = visual;
       if (selected.has(structureId)) {
@@ -791,6 +905,12 @@ export class SceneController {
         const tint = this.tints.get(structureId)!;
         material.color.copy(visual.baseColor).lerp(tint.color, 0.7);
         material.emissive.copy(tint.emissive);
+      } else if (receded.has(structureId)) {
+        material.color.copy(visual.baseColor).lerp(RECEDED_TINT, RECEDED_WASH);
+        material.emissive.setScalar(0);
+      } else if (this.spotlit.has(structureId)) {
+        material.color.copy(visual.baseColor);
+        material.emissive.copy(visual.baseColor).multiplyScalar(SPOTLIT_GLOW);
       } else {
         material.color.copy(visual.baseColor);
         material.emissive.setScalar(0);
@@ -800,8 +920,13 @@ export class SceneController {
     }
     if (this.hoveredId) selected.add(this.hoveredId);
     this.highlighted.forEach((id) => selected.add(id));
+    this.spotlit.forEach((id) => selected.add(id));
     this.labelled.forEach((id) => selected.add(id));
     this.labels.setEmphasized(selected);
+    // Only while the spotlight is on something: with nothing faded there is nothing to tell apart.
+    this.labels.setPointed(receded.size > 0 ? this.spotlit : new Set());
+    // What covers a structure depends on what is faded, so the labels have to look again.
+    this.labels.invalidate();
   };
 
   /** Show or hide each structure's meshes to match the visibility store. */
@@ -818,24 +943,29 @@ export class SceneController {
   };
 
   /** The nearest visible mesh along the raycaster's current ray and where the ray meets it, or null. */
-  private firstHit(): Hit | null {
-    const visible = [...this.visuals.values()].flatMap((visual) =>
-      visual.meshes.filter((mesh) => mesh.visible),
-    );
+  private firstHit(ignored: ReadonlySet<string> = new Set()): Hit | null {
+    const visible = [...this.visuals]
+      .filter(([structureId]) => !ignored.has(structureId))
+      .flatMap(([, visual]) => visual.meshes.filter((mesh) => mesh.visible));
     const hit = this.raycaster.intersectObjects(visible, false)[0];
     return hit
       ? { structureId: hit.object.userData.structureId as string, point: hit.point }
       : null;
   }
 
-  /** The structure the camera sees when looking at a world point: the point's own structure unless something covers it. */
-  private readonly structureToward = (point: THREE.Vector3): string | null => {
+  /**
+   * The structure the camera sees when looking at a world point on `structureId`: that
+   * structure unless something covers it. A structure in the spotlight shows through the
+   * faded ones, so they do not count as covering it.
+   */
+  private readonly structureToward = (point: THREE.Vector3, structureId: string): string | null => {
     const direction = point.clone().sub(this.camera.position);
     const distance = direction.length();
     this.raycaster.set(this.camera.position, direction.normalize());
     // Nothing beyond the point matters; the margin absorbs rounding.
     this.raycaster.far = distance + 0.01;
-    return this.firstHit()?.structureId ?? null;
+    const ignored = this.spotlit.has(structureId) ? this.receded() : undefined;
+    return this.firstHit(ignored)?.structureId ?? null;
   };
 
   /** Ease each structure toward its target size, so it grows and shrinks smoothly. */

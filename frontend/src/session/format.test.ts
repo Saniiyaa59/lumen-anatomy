@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import sample from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { centerlines } from "../centerlines.ts";
 import sceneFixture from "../../../assets/fixtures/parts/scene_lad_blockage.json";
-import { askOptions, atlasTitle, checkPart, checkSession, parseSession, PART_KINDS } from "./format.ts";
+import { askOptions, atlasTitle, checkPart, checkSession, MAX_CODE_CHARS, MAX_STEPS, MIN_STEPS, parseSession, PART_KINDS } from "./format.ts";
 
 /** A copy of the sample with one change made to it. */
 function broken(change: (session: any) => void): unknown {
@@ -16,11 +16,50 @@ const problemsWith = (change: (session: any) => void) => checkSession(broken(cha
 describe("the sample session", () => {
   it("fits the format", () => {
     expect(checkSession(sample)).toEqual([]);
-    expect(parseSession(sample).parts).toHaveLength(6);
+    expect(parseSession(sample).parts).toHaveLength(7);
   });
 
   it("has one part of every kind, so the player can be built against it", () => {
     expect(sample.parts.map((part) => part.kind).sort()).toEqual([...PART_KINDS].sort());
+  });
+
+  describe("a code animation", () => {
+    const changed = (change: (part: any) => void) => {
+      const part = structuredClone(sample.parts.find((part) => part.kind === "code_animation")) as any;
+      change(part);
+      return checkPart(part);
+    };
+
+    it("needs its code, no longer than the most allowed", () => {
+      expect(changed(() => undefined)).toEqual([]);
+      expect(changed((part) => delete part.code)).toEqual([expect.stringContaining("part.code")]);
+      expect(changed((part) => (part.code = ""))).toEqual([expect.stringContaining("part.code")]);
+      expect(changed((part) => (part.code = "x".repeat(MAX_CODE_CHARS + 1)))).toEqual([expect.stringContaining("the most allowed is")]);
+      expect(changed((part) => (part.view.look_at = ["spleen"]))).toEqual([expect.stringContaining('"spleen" is not a structure')]);
+    });
+
+    it("needs two to twelve steps, and may open with nothing to read", () => {
+      expect(changed((part) => (part.statements = []))).toEqual([]);
+      expect(changed((part) => delete part.steps)).toEqual([expect.stringContaining("part.steps")]);
+      expect(changed((part) => (part.steps = part.steps.slice(0, 1)))).toEqual([`part.steps: must have ${MIN_STEPS} to ${MAX_STEPS} steps`]);
+      expect(changed((part) => (part.steps = Array.from({ length: MAX_STEPS + 1 }, () => part.steps[0])))).toEqual([
+        `part.steps: must have ${MIN_STEPS} to ${MAX_STEPS} steps`,
+      ]);
+      expect(changed((part) => (part.steps = Array.from({ length: MAX_STEPS }, () => part.steps[0])))).toEqual([]);
+    });
+
+    it("needs each step to have a short title, something to read with a source, and a time to play", () => {
+      expect(changed((part) => (part.steps[1].title = ""))).toEqual([expect.stringContaining("part.steps[1].title")]);
+      expect(changed((part) => (part.steps[1].title = "x".repeat(61)))).toEqual(["part.steps[1].title: is 61 characters long; the most allowed is 60"]);
+      expect(changed((part) => (part.steps[2].statements = []))).toEqual(["part.steps[2].statements: must have 1 to 4 statements"]);
+      expect(changed((part) => (part.steps[2].statements = Array.from({ length: 5 }, () => part.steps[2].statements[0])))).toEqual([
+        "part.steps[2].statements: must have 1 to 4 statements",
+      ]);
+      expect(changed((part) => (part.steps[0].statements[0].source = { type: "guess" }))).toEqual([expect.stringContaining("part.steps[0].statements[0].source")]);
+      expect(changed((part) => (part.steps[3].seconds = 1))).toEqual(["part.steps[3].seconds: must be 2 to 30"]);
+      expect(changed((part) => (part.steps[3].seconds = 31))).toEqual(["part.steps[3].seconds: must be 2 to 30"]);
+      expect(changed((part) => delete part.steps[3].seconds)).toEqual([expect.stringContaining("part.steps[3].seconds")]);
+    });
   });
 
   it("puts the case's answer exactly before the first septal branch", () => {
@@ -68,13 +107,13 @@ describe("checkSession", () => {
   });
 
   it("rejects a stretch that runs past the end of its piece", () => {
-    const problems = problemsWith((s) => (s.parts[4].answer.regions[0].to = 0.5));
+    const problems = problemsWith((s) => (s.parts[5].answer.regions[0].to = 0.5));
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain("session.parts[4].answer.regions[0]: from 0 to 0.5 is not a stretch of the piece");
+    expect(problems[0]).toContain("session.parts[5].answer.regions[0]: from 0 to 0.5 is not a stretch of the piece");
   });
 
   it("rejects a stretch written backwards", () => {
-    expect(problemsWith((s) => Object.assign(s.parts[4].answer.regions[0], { from: 0.04, to: 0.01 }))[0]).toContain("is not a stretch of the piece");
+    expect(problemsWith((s) => Object.assign(s.parts[5].answer.regions[0], { from: 0.04, to: 0.01 }))[0]).toContain("is not a stretch of the piece");
   });
 
   it("rejects a pulse that would have to run back toward the trunk", () => {
@@ -90,20 +129,20 @@ describe("checkSession", () => {
   });
 
   it("rejects a slider that starts off its track", () => {
-    expect(problemsWith((s) => (s.parts[3].start_at = 0.2))).toEqual([
-      "session.parts[3].start_at: 0.2 is outside the track (0 to 0.1145)",
+    expect(problemsWith((s) => (s.parts[4].start_at = 0.2))).toEqual([
+      "session.parts[4].start_at: 0.2 is outside the track (0 to 0.1145)",
     ]);
   });
 
   it("rejects a case with no correct place", () => {
-    expect(problemsWith((s) => (s.parts[4].answer.regions = []))).toEqual([
-      "session.parts[4].answer: must name at least one stretch of vessel or one structure",
+    expect(problemsWith((s) => (s.parts[5].answer.regions = []))).toEqual([
+      "session.parts[5].answer: must name at least one stretch of vessel or one structure",
     ]);
   });
 
   it("rejects a near miss that overlaps the correct answer", () => {
-    expect(problemsWith((s) => (s.parts[4].feedback.near_misses[1].regions[0].from = 0.03))).toEqual([
-      "session.parts[4].feedback.near_misses[1]: overlaps the correct answer",
+    expect(problemsWith((s) => (s.parts[5].feedback.near_misses[1].regions[0].from = 0.03))).toEqual([
+      "session.parts[5].feedback.near_misses[1]: overlaps the correct answer",
     ]);
   });
 
@@ -112,12 +151,13 @@ describe("checkSession", () => {
       "session.parts[0].statements[0].source: must be an object",
     ]);
     expect(problemsWith((s) => (s.parts[0].statements[0].source = { type: "memory" }))).toEqual([
-      'session.parts[0].statements[0].source.type: must be "notes", "atlas", "web" or "model"',
+      'session.parts[0].statements[0].source.type: must be "notes", "atlas", "web", "model" or "tutor"',
     ]);
   });
 
   it("checks a notes source has a file and a real page number", () => {
     expect(problemsWith((s) => (s.parts[0].statements[0].source = { type: "notes", file: "lecture_07.pdf", page: 12 }))).toEqual([]);
+    expect(problemsWith((s) => (s.parts[0].statements[0].source = { type: "tutor" }))).toEqual([]);
     expect(problemsWith((s) => (s.parts[0].statements[0].source = { type: "notes", file: "lecture_07.pdf", page: 0 }))).toEqual([
       "session.parts[0].statements[0].source.page: must be a page number, 1 or more",
     ]);
@@ -142,7 +182,7 @@ describe("checkSession", () => {
     const problems = problemsWith((s) => {
       s.parts[0].title = "";
       s.parts[0].view.side = "front";
-      s.parts[4].question = "";
+      s.parts[5].question = "";
     });
     expect(problems).toHaveLength(3);
   });

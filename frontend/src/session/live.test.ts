@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import sample from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import type { ClickPlace } from "../selection/store.ts";
 import { checkPart, checkSession, checkStart, checkSummary, parseSession } from "./format.ts";
+import { AnimationStatusStore } from "./animation.ts";
 import { LiveSessions, type SessionApi } from "./live.ts";
 import { caseIsOpen, currentPart, nextNeeds, PlayerStore } from "./player.ts";
 
@@ -452,5 +453,93 @@ describe("exploring with no plan", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("an animation that stops in the browser", () => {
+  const ANIMATION = recorded.parts.findIndex((part) => part.kind === "code_animation");
+  const original = sample.parts[ANIMATION];
+  const rewritten = { ...structuredClone(original), code: "return { enter(step) {}, update(t, dt) {} }; // rewritten" };
+
+  /** A live session with the animation on screen, and the status the stage would report its errors through. */
+  async function watching(repairPart?: NonNullable<SessionApi["repairPart"]>) {
+    const { api, player } = fakeBackend();
+    const status = new AnimationStatusStore();
+    const repair = repairPart ? vi.fn(repairPart) : undefined;
+    const live = new LiveSessions(player, { ...api, ...(repair ? { repairPart: repair } : {}) }, status);
+    await live.start("Prepare me", null);
+    for (let step = 1; step <= ANIMATION; step++) await live.advance();
+    expect(currentPart(player.getState())?.kind).toBe("code_animation");
+    return { player, status, live, repair };
+  }
+
+  it("tells the backend what the runner said, swaps in the rewritten part and runs it", async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const { player, status, repair } = await watching(() => new Promise((resolve) => (release = resolve)));
+    status.setError('lumen.tint: "spleen" is not a structure or a group on this model');
+    expect(repair).toHaveBeenCalledWith("s1", original.id, 'lumen.tint: "spleen" is not a structure or a group on this model');
+    // While the tutor works, the student sees the error and that it is being fixed.
+    expect(status.getState()).toMatchObject({ fixing: true, replays: 0 });
+    expect(status.getState().error).toContain("spleen");
+
+    release({ part: structuredClone(rewritten) });
+    await settle();
+    expect(currentPart(player.getState())).toMatchObject({ id: original.id, code: rewritten.code });
+    expect(status.getState()).toEqual({ error: null, fixing: false, replays: 1 });
+  });
+
+  it("asks once: if the rewritten code stops too, the error stays for the student to read", async () => {
+    const { status, repair } = await watching(async () => ({ part: structuredClone(rewritten) }));
+    status.setError("first");
+    await settle();
+    status.setError("second");
+    await settle();
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(status.getState()).toEqual({ error: "second", fixing: false, replays: 1 });
+  });
+
+  it("leaves the error on screen when the backend can't rewrite it, or sends something that doesn't fit", async () => {
+    const refused = await watching(async () => Promise.reject(new Error("The tutor has already rewritten this animation once.")));
+    refused.status.setError("boom");
+    await settle();
+    expect(refused.status.getState()).toEqual({ error: "boom", fixing: false, replays: 0 });
+    expect(currentPart(refused.player.getState())).toMatchObject({ code: original.code });
+
+    const broken = await watching(async () => ({ part: { ...structuredClone(rewritten), steps: [] } }));
+    broken.status.setError("boom");
+    await settle();
+    expect(broken.status.getState()).toEqual({ error: "boom", fixing: false, replays: 0 });
+    expect(currentPart(broken.player.getState())).toMatchObject({ code: original.code });
+  });
+
+  it("keeps the rewritten part for when the student comes back, if they moved on meanwhile", async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const { player, status } = await watching(() => new Promise((resolve) => (release = resolve)));
+    status.setError("boom");
+    player.goTo(0);
+    status.reset(); // as the stage does when the part on screen changes
+    release({ part: structuredClone(rewritten) });
+    await settle();
+    expect(status.getState()).toEqual({ error: null, fixing: false, replays: 0 });
+    player.goTo(ANIMATION);
+    expect(currentPart(player.getState())).toMatchObject({ code: rewritten.code });
+  });
+
+  it("does nothing for a recorded session, or with a backend that can't repair", async () => {
+    const repair = vi.fn(async () => ({ part: structuredClone(rewritten) }));
+    const { api, player } = fakeBackend();
+    const status = new AnimationStatusStore();
+    new LiveSessions(player, { ...api, repairPart: repair }, status);
+    player.start(recorded);
+    player.goTo(ANIMATION);
+    status.setError("boom");
+    await settle();
+    expect(repair).not.toHaveBeenCalled();
+    expect(status.getState()).toEqual({ error: "boom", fixing: false, replays: 0 });
+
+    const old = await watching();
+    old.status.setError("boom");
+    await settle();
+    expect(old.status.getState()).toEqual({ error: "boom", fixing: false, replays: 0 });
   });
 });

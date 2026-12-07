@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Working } from "../api.ts";
 import type { ClickPlace } from "../selection/store.ts";
-import type { Answer, ChoiceAnswer, ClickAnswer, ClickCase, MultipleChoice, Part, PlanItem, Question, Scene, SessionInPlay, Statement, Summary } from "./format.ts";
+import type { Answer, ChoiceAnswer, ClickAnswer, ClickCase, CodeAnimation, MultipleChoice, Part, PlanItem, Question, Scene, SessionInPlay, Statement, Summary } from "./format.ts";
 import { grade, type Clicked } from "./grade.ts";
 
 /** How a click case or a multiple-choice question stands for the student. */
@@ -67,9 +67,12 @@ export interface PlayerState {
   readonly reached: number;
   /** Where the damage point sits on each slider part, by part id. */
   readonly damage: Readonly<Record<string, number>>;
-  /** Which beat each scene is on, by part id, counted from 0. A scene not yet opened is on its first. */
+  /**
+   * Which beat each scene is on, and which step each code animation, by part id,
+   * counted from 0. One not yet opened is on its first.
+   */
   readonly beats: Readonly<Record<string, number>>;
-  /** Scenes the student has paused, by part id. A scene plays on its own unless paused. */
+  /** Scenes and code animations the student has paused, by part id. They play on their own unless paused. */
   readonly paused: Readonly<Record<string, boolean>>;
   /** How each click case and multiple-choice question stands, by part id. */
   readonly outcomes: Readonly<Record<string, CaseOutcome>>;
@@ -121,9 +124,30 @@ export function currentPart(state: PlayerState): Part | null {
 export function currentBeat(state: PlayerState): { scene: Scene; beat: number; paused: boolean } | null {
   const part = currentPart(state);
   if (part?.kind !== "scene") return null;
+  return { scene: part, ...placeIn(state, part.id, part.beats.length) };
+}
+
+/** The code animation on screen and which step it is on, or null when the part on screen is not one. */
+export function currentStep(state: PlayerState): { animation: CodeAnimation; step: number; paused: boolean } | null {
+  const part = currentPart(state);
+  if (part?.kind !== "code_animation") return null;
+  const { beat, paused } = placeIn(state, part.id, part.steps.length);
+  return { animation: part, step: beat, paused };
+}
+
+function placeIn(state: PlayerState, partId: string, count: number): { beat: number; paused: boolean } {
   // A history entry saved before scenes existed has neither field.
-  const beat = Math.max(0, Math.min(part.beats.length - 1, state.beats?.[part.id] ?? 0));
-  return { scene: part, beat, paused: state.paused?.[part.id] ?? false };
+  const beat = Math.max(0, Math.min(count - 1, state.beats?.[partId] ?? 0));
+  return { beat, paused: state.paused?.[partId] ?? false };
+}
+
+/** The part on screen if the student walks through it step by step: a scene's beats or a code animation's steps. */
+function stepped(state: PlayerState): { id: string; count: number; at: number; paused: boolean } | null {
+  const scene = currentBeat(state);
+  if (scene) return { id: scene.scene.id, count: scene.scene.beats.length, at: scene.beat, paused: scene.paused };
+  const animation = currentStep(state);
+  if (animation) return { id: animation.animation.id, count: animation.animation.steps.length, at: animation.step, paused: animation.paused };
+  return null;
 }
 
 export function caseIsOpen(state: PlayerState): boolean {
@@ -244,6 +268,13 @@ export class PlayerStore {
     this.update({ ...this.state, session: { ...session, parts: [...session.parts, part] } });
   }
 
+  /** Swap in a new version of a part the session already has, as when the tutor rewrites an animation that stopped. */
+  replacePart(part: Part): void {
+    const { session } = this.state;
+    if (!session || !session.parts.some((held) => held.id === part.id)) return;
+    this.update({ ...this.state, session: { ...session, parts: session.parts.map((held) => (held.id === part.id ? part : held)) } });
+  }
+
   /** Replace the plan, when the backend sends a changed one. */
   setPlan(plan: PlanItem[]): void {
     const { session } = this.state;
@@ -331,30 +362,30 @@ export class PlayerStore {
     this.update({ ...this.state, damage: { ...this.state.damage, [part.id]: clamped } });
   }
 
-  /** Go to a beat of the scene on screen, kept inside the scene. */
+  /** Go to a beat of the scene on screen, or a step of the code animation, kept inside it. */
   setBeat(beat: number): void {
-    const current = currentBeat(this.state);
+    const current = stepped(this.state);
     if (!current) return;
-    const clamped = Math.max(0, Math.min(current.scene.beats.length - 1, beat));
-    if (clamped === current.beat) return;
-    this.update({ ...this.state, beats: { ...this.state.beats, [current.scene.id]: clamped } });
+    const clamped = Math.max(0, Math.min(current.count - 1, beat));
+    if (clamped === current.at) return;
+    this.update({ ...this.state, beats: { ...this.state.beats, [current.id]: clamped } });
   }
 
-  /** Pause the scene on screen, or let it play on its own again. */
+  /** Pause the scene or code animation on screen, or let it play on its own again. */
   setPaused(paused: boolean): void {
-    const current = currentBeat(this.state);
+    const current = stepped(this.state);
     if (!current || current.paused === paused) return;
-    this.update({ ...this.state, paused: { ...this.state.paused, [current.scene.id]: paused } });
+    this.update({ ...this.state, paused: { ...this.state.paused, [current.id]: paused } });
   }
 
-  /** Play the scene on screen again from its first beat. */
+  /** Play the scene or code animation on screen again from its first step. */
   replay(): void {
-    const current = currentBeat(this.state);
+    const current = stepped(this.state);
     if (!current) return;
     this.update({
       ...this.state,
-      beats: { ...this.state.beats, [current.scene.id]: 0 },
-      paused: { ...this.state.paused, [current.scene.id]: false },
+      beats: { ...this.state.beats, [current.id]: 0 },
+      paused: { ...this.state.paused, [current.id]: false },
     });
   }
 

@@ -1,10 +1,11 @@
 import { centerlines, type Stretch } from "../centerlines.ts";
-import { COMPARE_COLOR, CORRECT_COLOR, DAMAGE_COLOR, LOST_COLOR, OXYGEN_POOR_GLOW, OXYGEN_RICH_GLOW, PULSE_COLOR, PULSE_POOR_COLOR, PULSE_RICH_COLOR, WRONG_COLOR } from "../viewer/colors.ts";
+import { COMPARE_COLOR, CORRECT_COLOR, DAMAGE_COLOR, LOST_COLOR, OXYGEN_POOR_GLOW, OXYGEN_RICH_GLOW, PULSE_COLOR, PULSE_POOR_COLOR, PULSE_RICH_COLOR, pulseColorOn, WRONG_COLOR } from "../viewer/colors.ts";
 import type { SceneController } from "../viewer/controller.ts";
 import type { VisibilityStore } from "../visibility/store.ts";
 import { getStructure, structuresUnder } from "../registry.ts";
-import type { Place, Region, TintRole, View } from "./format.ts";
-import { currentBeat, currentPart, type PlayerStore } from "./player.ts";
+import { AnimationRun, animationStatus, type AnimationHost } from "./animation.ts";
+import type { CodeAnimation, Place, Region, TintRole, View } from "./format.ts";
+import { currentBeat, currentPart, currentStep, type PlayerStore } from "./player.ts";
 import { pulseRoute, pulseStretches, type PulseRoute } from "./pulse.ts";
 import { walkScene, type BeatState } from "./scene.ts";
 
@@ -44,6 +45,11 @@ function startPulse(from: Place, to: Place | null, { reverse = false, color = PU
   return { route, head: 0, tail: Math.max(PULSE_TAIL_MIN, route.length * PULSE_TAIL_SHARE), pause: 0, reverse, color, layer };
 }
 
+/** The structures that stretches of vessel belong to: those a pulse runs along, or a blockage can cut off. */
+const structuresOn = (stretches: readonly Stretch[]): string[] => [
+  ...new Set(stretches.map((stretch) => centerlines.structureOf(stretch.pieceId)).filter((id): id is string => typeof id === "string")),
+];
+
 /** A pulse's color: the blood's, when the scene tints the vessel it starts on as carrying it. */
 const PULSE_BY_ROLE: Partial<Record<TintRole, number>> = { oxygen_rich: PULSE_RICH_COLOR, oxygen_poor: PULSE_POOR_COLOR };
 
@@ -79,12 +85,18 @@ export class Stage {
   /** The beat staged, to tell a new beat from a change within one; and where the camera was sent for it. */
   private stagedBeat: number | null = null;
   private stagedView: View | null = null;
+  /** The code animation playing, or the one that failed; null for any other part. */
+  private animation: AnimationRun | null = null;
+  /** How many times the student has asked for a replay that this animation has answered. */
+  private animationReplays = 0;
+  private readonly unsubscribeAnimation: () => void;
 
   constructor(controller: SceneController, player: PlayerStore, visibility: VisibilityStore) {
     this.controller = controller;
     this.player = player;
     this.visibility = visibility;
     this.unsubscribe = player.subscribe(this.sync);
+    this.unsubscribeAnimation = animationStatus.subscribe(this.onAnimationStatus);
     controller.onPlaceClick = this.onPlaceClick;
     controller.onFrame = this.onFrame;
     // A session may already be playing when the model finishes loading.
@@ -93,6 +105,7 @@ export class Stage {
 
   dispose(): void {
     this.unsubscribe();
+    this.unsubscribeAnimation();
     this.controller.onPlaceClick = null;
     this.controller.onFrame = null;
     this.clearMarks();
@@ -122,13 +135,27 @@ export class Stage {
       } else {
         // Hide first: what is hidden decides which side the structures can be seen from.
         this.visibility.setHidden(hiddenBy(part.hide));
-        this.controller.setHighlighted(part.kind === "demonstration" || part.kind === "multiple_choice" ? part.highlight : []);
+        if (part.kind === "pulse") {
+          // The vessels the pulse runs along keep their own colors and the rest fades, as in a
+          // demonstration; the pulse is the pale color of their blood, as in a scene.
+          const pulse = startPulse(part.from, part.to, { color: pulseColorOn(getStructure(centerlines.structureOf(part.from.piece) ?? "")) });
+          this.pulses = [pulse];
+          this.controller.setSpotlight(structuresOn(pulse.route.segments));
+        } else if (part.kind === "damage_slider") {
+          // The vessel the blockage sits on, and every branch it could cut off.
+          this.controller.setSpotlight(structuresOn(centerlines.beyond(part.track.piece, part.track.from)));
+        } else {
+          this.controller.setSpotlight(part.kind === "demonstration" || part.kind === "multiple_choice" ? part.highlight : []);
+        }
         this.controller.frame(part.view.look_at, part.view.side);
-        if (part.kind === "pulse") this.pulses = [startPulse(part.from, part.to)];
       }
     }
     const scene = currentBeat(state);
     if (scene && scene.beat !== this.stagedBeat) this.stageBeat(scene.beat);
+    const animated = currentStep(state);
+    // Not started yet only if the model was still loading; this runs again once it is ready.
+    if (animated && !this.animation) this.startAnimation(animated.animation, animated.step);
+    else if (animated) this.animation?.setStep(animated.step);
     if (part?.kind === "damage_slider") {
       const at = this.player.damageAt() ?? part.start_at;
       this.controller.paint(centerlines.beyond(part.track.piece, at), LOST_COLOR, LAYERS.lost);
@@ -138,7 +165,7 @@ export class Stage {
       const outcome = state.outcomes[part.id];
       const shown = outcome?.correct || outcome?.revealed;
       this.controller.paint(shown ? part.answer.regions.map(asStretch) : [], CORRECT_COLOR, LAYERS.answer);
-      this.controller.setHighlighted(shown ? part.answer.structures : []);
+      this.controller.setSpotlight(shown ? part.answer.structures : []);
       const miss = !shown && outcome?.lastClick?.piece != null && outcome.lastClick.at != null ? outcome.lastClick : null;
       this.controller.paint(
         miss ? [centerlines.stretch(miss.piece!, miss.at! - MISS_HALF, miss.at! + MISS_HALF)] : [],
@@ -182,6 +209,41 @@ export class Stage {
     this.controller.paint(block ? [centerlines.stretch(block.piece, block.at - DAMAGE_HALF, block.at + DAMAGE_HALF)] : [], DAMAGE_COLOR, LAYERS.damage);
   }
 
+  /** Compile a code animation and let it set the model up. If the code is wrong, the reason goes to the session column. */
+  private startAnimation(part: CodeAnimation, step: number): void {
+    this.stopAnimation();
+    this.animationReplays = animationStatus.getState().replays;
+    const layer = this.controller.addLayer();
+    if (!layer) return;
+    const { controller } = this;
+    const hidden = hiddenBy(part.hide);
+    const host: AnimationHost = {
+      structureIds: controller.structureIds,
+      removeLayer: (group) => controller.removeLayer(group),
+      boundsOf: (id) => controller.boundsOf(id),
+      setTints: (colors) => controller.setTints(colors),
+      setSeeThrough: (opacities) => controller.setSeeThrough(opacities),
+      setScales: (scales) => controller.setScales(scales),
+      setLabelled: (ids) => controller.setLabelled(ids),
+      setNotes: (notes) => controller.setNotes(notes),
+      frame: (ids, side) => controller.frame(ids, side),
+      setHidden: (ids) => this.visibility.setHidden([...hidden, ...ids]),
+    };
+    this.animation = new AnimationRun(part.code, host, layer, (message) => animationStatus.setError(message), part.steps.length, step);
+  }
+
+  /** Stop the code animation, which puts the model back as its part opened it. */
+  private stopAnimation(): void {
+    this.animation?.dispose();
+    this.animation = null;
+  }
+
+  /** The student asked for the animation's code to be run again, after it stopped on an error. */
+  private readonly onAnimationStatus = () => {
+    const animated = currentStep(this.player.getState());
+    if (animated && animationStatus.getState().replays !== this.animationReplays) this.startAnimation(animated.animation, animated.step);
+  };
+
   /** Stop the running pulses and wipe their paint. */
   private clearPulses(): void {
     this.pulses.forEach((pulse) => this.controller.clearPaint(pulse.layer));
@@ -190,12 +252,16 @@ export class Stage {
 
   /** Remove the paint, tint and animation of the part that was showing. */
   private clearMarks(): void {
+    this.stopAnimation();
+    this.animationReplays = 0;
+    animationStatus.reset();
     this.clearPulses();
     this.sceneStates = [];
     this.stagedBeat = null;
     this.stagedView = null;
     Object.values(LAYERS).forEach((layer) => this.controller.clearPaint(layer));
     this.controller.setHighlighted([]);
+    this.controller.setSpotlight([]);
     this.controller.setTints(new Map());
     this.controller.setLabelled([]);
     this.controller.setNotes([]);
@@ -215,6 +281,7 @@ export class Stage {
 
   /** Move each pulse along its route and paint it, in its own color. */
   private readonly onFrame = (deltaSeconds: number) => {
+    this.animation?.frame(deltaSeconds);
     for (const pulse of this.pulses) {
       if (pulse.route.length === 0) continue;
       if (pulse.pause > 0) {
