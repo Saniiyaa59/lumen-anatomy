@@ -29,6 +29,8 @@ class Settings(BaseSettings):
 
     # Whisper model for the chat's microphone (app/speech.py): tiny, base, small, medium or large-v3.
     whisper_model: str = "small"
+    # The tutor's voice (app/speech.py): where Kokoro's model files are kept, downloaded there on first use.
+    kokoro_dir: Path = REPO_ROOT / "data" / "kokoro"
 
 
 settings = Settings()

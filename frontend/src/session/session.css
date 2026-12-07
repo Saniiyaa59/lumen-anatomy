@@ -1511,6 +1511,16 @@ a.source:hover {
   border-color: var(--accent);
 }
 
+.voice-note {
+  margin-top: -6px !important;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.voice-note-warn {
+  color: color-mix(in srgb, var(--warn) 70%, var(--text));
+}
+
 .voice-tip {
   padding-top: 10px;
   border-top: 1px solid var(--line);

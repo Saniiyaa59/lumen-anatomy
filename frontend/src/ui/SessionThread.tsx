@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { animationStatus, useAnimationStatus } from "../session/animation.ts";
 import { canRecord, startRecording, transcribe, type Recording } from "../voice/recorder.ts";
-import { availableVoices, canSpeak, MAX_RATE, MIN_RATE, speak, stopSpeaking, useVoice, voiceStore } from "../voice/speak.ts";
+import { activeEngine, availableVoices, canSpeak, loadKokoroVoices, MAX_RATE, MIN_RATE, speak, stopSpeaking, useVoice, voiceStore } from "../voice/speak.ts";
 import { readCurrent, useReadAloud } from "../voice/useReadAloud.ts";
 import { getLearnerMemory, getTutorSource, type Working } from "../api.ts";
 import { selectionStore } from "../selection/store.ts";
@@ -626,9 +626,13 @@ const SAMPLE_LINE = "The right coronary artery starts above the right cusp of th
 
 /** Which voice reads the tutor and how fast, with a line to try them on. Closes on Escape or a click outside. */
 function VoiceSettings({ onClose }: { onClose: () => void }) {
-  const { voice, rate } = useVoice();
+  const current = useVoice();
+  const { voice, kokoroVoice, kokoro, kokoroFailed, rate } = current;
   const voices = useVoices();
+  const engine = activeEngine(current);
   const panel = useRef<HTMLDivElement>(null);
+  // Ask again on opening, in case the backend started after the page did.
+  useEffect(() => void loadKokoroVoices(), []);
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
@@ -649,20 +653,45 @@ function VoiceSettings({ onClose }: { onClose: () => void }) {
       <label className="voice-field">
         <span>Voice</span>
         <select
-          value={voice && voices.some((v) => v.name === voice) ? voice : ""}
+          value={
+            engine === "kokoro"
+              ? `kokoro:${kokoroVoice && kokoroVoice !== kokoro?.[0]?.id && kokoro?.some((v) => v.id === kokoroVoice) ? kokoroVoice : ""}`
+              : `browser:${voice && voices.some((v) => v.name === voice) ? voice : ""}`
+          }
           onChange={(event) => {
-            voiceStore.setVoice(event.target.value || null);
+            const [kind, ...rest] = event.target.value.split(":");
+            const name = rest.join(":") || null;
+            if (kind === "kokoro") voiceStore.setKokoroVoice(name);
+            else voiceStore.setVoice(name);
             speak(SAMPLE_LINE);
           }}
         >
-          <option value="">Best available{best ? ` (${best})` : ""}</option>
-          {voices.map((v) => (
-            <option key={v.name} value={v.name}>
-              {v.name} · {v.lang}
-            </option>
-          ))}
+          {kokoro && kokoro.length > 0 && (
+            <optgroup label="Natural voices (Kokoro)">
+              {kokoro.map((v, i) => (
+                <option key={v.id} value={i === 0 ? "kokoro:" : `kokoro:${v.id}`}>
+                  {v.label}
+                  {i === 0 ? " · recommended" : ""}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {canSpeak() && (
+            <optgroup label="This computer's voices">
+              <option value="browser:">Best available{best ? ` (${best})` : ""}</option>
+              {voices.map((v) => (
+                <option key={v.name} value={`browser:${v.name}`}>
+                  {v.name} · {v.lang}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
       </label>
+      {kokoro === null && <p className="voice-note">Checking for the natural voices…</p>}
+      {kokoroFailed && engine === "kokoro" && (
+        <p className="voice-note voice-note-warn">The natural voice didn't answer, so this computer's voice read instead. Is the backend running?</p>
+      )}
       <label className="voice-field">
         <span>
           Speed <output>{rate.toFixed(2).replace(/0$/, "")}×</output>
@@ -685,20 +714,23 @@ function VoiceSettings({ onClose }: { onClose: () => void }) {
       <button type="button" className="voice-try" onClick={() => speak(SAMPLE_LINE)}>
         Play a sample
       </button>
-      <p className="voice-tip">
-        For a more natural voice on a Mac, download a Premium voice (such as Ava or Zoe) in System Settings › Accessibility › Spoken Content › System
-        voice › Manage Voices, then reload this page.
-      </p>
+      {engine === "browser" && (
+        <p className="voice-tip">
+          For a more natural voice on a Mac, download a Premium voice (such as Ava or Zoe) in System Settings › Accessibility › Spoken Content › System
+          voice › Manage Voices, then reload this page.{kokoro && kokoro.length > 0 && " Or pick one of the natural voices above."}
+        </p>
+      )}
     </div>
   );
 }
 
 /** The speaker button in the thread's header: read the tutor aloud or not, and the voice's settings beside it. Switching it on reads what is open now. */
 function VoiceToggle({ container }: { container: RefObject<HTMLElement | null> }) {
-  const { on, speaking } = useVoice();
+  const { on, speaking, kokoro } = useVoice();
   const [settings, setSettings] = useState(false);
   const closeSettings = useCallback(() => setSettings(false), []);
-  if (!canSpeak()) return null;
+  useEffect(() => void loadKokoroVoices(), []);
+  if (!canSpeak() && !kokoro?.length) return null;
   const toggle = () => {
     voiceStore.setOn(!on);
     if (!on) readCurrent(container.current);

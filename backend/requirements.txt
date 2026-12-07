@@ -13,3 +13,5 @@ anthropic==2.8.0
 # Speech to text for the chat's microphone, Whisper run locally (app/speech.py)
 faster-whisper==1.2.1
 av==15.1.0  # faster-whisper 1.2.1 passes metadata_errors to av.open, which PyAV 16 removed
+# The tutor's voice, Kokoro run locally with onnxruntime (app/speech.py)
+kokoro-onnx==0.6.1

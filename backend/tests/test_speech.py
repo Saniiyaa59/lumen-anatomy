@@ -59,3 +59,50 @@ def test_a_clip_whisper_cannot_read_is_a_422(monkeypatch):
     response = post(b"clip")
     assert response.status_code == 422
     assert "couldn't read the recording" in response.json()["detail"]
+
+
+# ---- The tutor's voice ----
+
+import io as _io  # noqa: E402
+import wave as _wave  # noqa: E402
+
+import numpy as np  # noqa: E402
+
+
+class FakeKokoro:
+    def __init__(self):
+        self.calls = []
+
+    def create(self, text, voice, speed, lang):
+        self.calls.append((text, voice, speed, lang))
+        return np.array([0.0, 0.5, -0.5, 2.0], dtype=np.float32), 24000
+
+
+def test_speak_returns_a_wav_in_the_voice_asked_for(monkeypatch):
+    fake = FakeKokoro()
+    monkeypatch.setattr(speech, "get_kokoro", lambda: fake)
+    response = client.post("/api/speech/speak", json={"text": " The aorta. ", "voice": "bf_emma", "speed": 0.9})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert fake.calls == [("The aorta.", "bf_emma", 0.9, "en-gb")]
+    with _wave.open(_io.BytesIO(response.content)) as clip:
+        assert (clip.getnchannels(), clip.getsampwidth(), clip.getframerate(), clip.getnframes()) == (1, 2, 24000, 4)
+        frames = np.frombuffer(clip.readframes(4), dtype="<i2")
+    assert list(frames) == [0, 16383, -16383, 32767]  # loud samples are clipped, not wrapped
+
+
+def test_speak_refuses_unknown_voices_and_bad_text(monkeypatch):
+    monkeypatch.setattr(speech, "get_kokoro", lambda: FakeKokoro())
+    assert client.post("/api/speech/speak", json={"text": "Hi", "voice": "am_santa"}).status_code == 422
+    assert client.post("/api/speech/speak", json={"text": "   "}).status_code == 422
+    assert client.post("/api/speech/speak", json={"text": "x" * (speech.MAX_SPEAK_CHARS + 1)}).status_code == 422
+    assert client.post("/api/speech/speak", json={"text": "Hi", "speed": 3}).status_code == 422
+
+
+def test_voices_lists_the_curated_english_voices_best_first(monkeypatch):
+    monkeypatch.setattr(speech, "kokoro_installed", lambda: True)
+    reply = client.get("/api/speech/voices").json()
+    assert reply["available"] is True and reply["default"] == "af_heart"
+    assert reply["voices"][0] == {"id": "af_heart", "label": "Heart · US female"}
+    monkeypatch.setattr(speech, "kokoro_installed", lambda: False)
+    assert client.get("/api/speech/voices").json()["voices"] == []
