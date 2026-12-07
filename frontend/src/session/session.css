@@ -202,8 +202,27 @@
 }
 
 .thread-header {
-  padding: 12px 18px 10px;
+  position: relative;
+  padding: 14px 18px 12px;
   border-bottom: 1px solid var(--line);
+}
+
+/* How far through the session the student is, along the bottom of the header. */
+.thread-progress {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: var(--line);
+}
+
+.thread-progress span {
+  display: block;
+  height: 100%;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+  transition: width 0.3s ease;
 }
 
 .thread-header h2 {
@@ -223,7 +242,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-height: 0;
   padding: 16px 18px;
   overflow-y: auto;
@@ -234,24 +253,39 @@
   align-self: flex-end;
   max-width: 85%;
   padding: 8px 14px;
-  border-radius: 16px 16px 4px 16px;
+  border-radius: 18px 18px 4px 18px;
   color: var(--on-accent);
   background: var(--accent);
+  box-shadow: 0 1px 2px rgba(83, 74, 183, 0.25);
 }
 
 .thread-card {
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--fill-1);
+  border-radius: 14px;
+  background: var(--surface);
 }
 
 .thread-card-open {
-  padding: 14px 16px;
+  padding: 16px 18px;
 }
 
+/* The part being worked on: white, raised, with an accent edge so it stands out from the rest. */
 .thread-card-open[aria-current='step'] {
+  position: relative;
+  margin-top: 4px;
   border-color: var(--accent-line);
-  background: var(--accent-bg);
+  box-shadow: 0 6px 20px rgba(83, 74, 183, 0.1), 0 1px 3px rgba(31, 34, 51, 0.06);
+}
+
+.thread-card-open[aria-current='step']::before {
+  content: "";
+  position: absolute;
+  top: 16px;
+  bottom: 16px;
+  left: -1px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
 }
 
 /* A part the student has moved on from: one line that reopens it. */
@@ -260,15 +294,20 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 9px 14px;
+  padding: 8px 12px;
   font: inherit;
+  font-size: 13px;
   text-align: left;
   color: var(--text-2);
+  background: var(--fill-1);
+  border-color: transparent;
   cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
 }
 
 .thread-card-closed:hover {
-  background: var(--fill-2);
+  border-color: var(--line);
+  background: var(--surface);
 }
 
 .thread-card-title {
@@ -303,8 +342,11 @@
 }
 
 .thread-card h3 {
-  margin: 2px 0 10px;
+  margin: 4px 0 10px;
   font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
 }
 
 .thread h4 {
@@ -468,7 +510,7 @@ a.source:hover {
   border-radius: 999px;
   font: inherit;
   color: var(--text);
-  background: var(--fill-1);
+  background: var(--surface);
   cursor: pointer;
 }
 
@@ -536,40 +578,49 @@ a.source:hover {
 }
 
 .thread-story {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--fill-2);
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--fill-1);
 }
 
 .thread-question {
-  margin-top: 10px !important;
-  font-size: 16px;
+  margin-top: 12px !important;
+  font-size: 15px;
   font-weight: 600;
+  line-height: 1.4;
 }
 
 /* A multiple-choice question's answers. */
 .thread-options {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.thread-option {
-  padding: 8px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  font: inherit;
-  text-align: left;
-  color: inherit;
-  background: var(--fill-1);
-  cursor: pointer;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .thread-option {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, transform 0.08s;
+}
+
+.thread-option:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.thread-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* The number key that picks this answer. */
@@ -577,12 +628,19 @@ a.source:hover {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   font-size: 12px;
+  font-weight: 600;
   color: var(--text-2);
+  background: var(--fill-2);
+  transition: background 0.12s, color 0.12s;
+}
+
+.thread-option:hover:not(:disabled) .thread-option-key {
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .thread-option[data-state='correct'] {
@@ -614,21 +672,34 @@ a.source:hover {
 }
 
 .thread-option[data-state='wrong'] {
-  border-color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 45%, transparent);
   color: var(--text-3);
+  background: var(--bad-bg);
   text-decoration: line-through;
+}
+
+.thread-option[data-state='wrong'] .thread-option-key {
+  color: var(--on-accent);
+  background: var(--bad);
 }
 
 .thread-option[data-state='correct'] {
   border-color: var(--good);
+  color: var(--good-text);
+  font-weight: 600;
   background: var(--good-bg);
+}
+
+.thread-option[data-state='correct'] .thread-option-key {
+  color: var(--on-accent);
+  background: var(--good);
 }
 
 .thread-feedback {
   margin-top: 12px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-left: 3px solid var(--bad);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 10px 10px 0;
   background: var(--bad-bg);
 }
 
@@ -666,33 +737,43 @@ a.source:hover {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 18px 0;
+  padding: 10px 14px 0;
   border-top: 1px solid var(--line);
 }
 
 .thread-nav button {
-  padding: 6px 18px;
+  padding: 7px 18px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
   font: inherit;
+  font-weight: 500;
   color: var(--text);
-  background: var(--fill-2);
+  background: var(--surface);
   cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, transform 0.08s;
 }
 
 .thread-nav button:hover:not(:disabled) {
-  background: var(--fill-2);
+  background: var(--fill-1);
+}
+
+.thread-nav button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .thread-nav button:disabled {
+  border-color: var(--line);
   color: var(--text-disabled);
   cursor: default;
 }
 
 .thread-nav .thread-primary {
+  padding-inline: 22px;
   border-color: var(--accent);
+  font-weight: 600;
   color: var(--on-accent);
   background: var(--accent);
+  box-shadow: 0 1px 3px rgba(83, 74, 183, 0.3);
 }
 
 .thread-nav .thread-primary:hover:not(:disabled) {
@@ -704,18 +785,31 @@ a.source:hover {
   display: flex;
   flex: 1;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   justify-content: center;
-  gap: 12px;
-  padding: 8px 6px;
+  gap: 16px;
+  padding: 8px 2px;
+}
+
+.thread-start > * {
+  align-self: flex-start;
+}
+
+.thread-start > .thread-picker,
+.thread-start > .thread-try,
+.thread-start > .thread-last-time {
+  align-self: stretch;
 }
 
 .thread-start h2 {
-  font-size: 22px;
-  line-height: 1.25;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
 }
 
 .thread-start > p {
+  margin-top: -6px;
   color: var(--text-2);
 }
 
@@ -725,58 +819,199 @@ a.source:hover {
   border-radius: 999px;
   font: inherit;
   color: var(--text);
-  background: var(--fill-2);
+  background: var(--surface);
   cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
 
 /* On the start screen: how the session is run (teach, quiz, exam) and how long. */
 .thread-picker {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  gap: 8px;
+}
+
+.thread-picker-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.thread-picker-label + .thread-modes,
+.thread-picker-label + .thread-lengths {
+  margin-bottom: 6px;
+}
+
+/* The three modes as a list of cards, each with what it does. */
+.thread-modes {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
 }
 
-.thread-segments {
-  display: inline-flex;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.thread-segments button {
-  padding: 6px 12px;
-  border: 0;
-  border-left: 1px solid var(--line);
+.thread-mode {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   font: inherit;
+  text-align: left;
   color: var(--text-2);
   background: var(--surface);
   cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
 }
 
-.thread-segments button:first-child {
-  border-left: 0;
+.thread-mode svg {
+  grid-row: 1 / span 2;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  border-radius: 10px;
+  color: var(--text-3);
+  background: var(--fill-1);
+  transition: background 0.12s, color 0.12s;
 }
 
-.thread-segments button[aria-pressed="true"] {
+/* A radio dot on the right, filled when picked. */
+.thread-mode::after {
+  content: "";
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+  transition: border 0.12s;
+}
+
+.thread-mode[aria-pressed="true"]::after {
+  border: 5px solid var(--accent);
+  background: var(--surface);
+}
+
+.thread-mode[aria-pressed="true"] svg {
   color: var(--on-accent);
   background: var(--accent);
 }
 
-.thread-segments button:disabled {
-  color: var(--text-disabled);
+.thread-mode-label {
+  grid-column: 2;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.thread-mode-hint {
+  grid-column: 2;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-3);
+}
+
+.thread-mode:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--fill-1);
+}
+
+.thread-mode[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-bg);
+}
+
+.thread-mode[aria-pressed="true"] .thread-mode-label {
+  color: var(--accent);
+}
+
+.thread-mode:disabled {
+  opacity: 0.55;
   cursor: default;
 }
 
-.thread-segments-small button {
-  padding: 3px 10px;
-  font-size: 0.85em;
+/* The lengths as one switch, the picked one raised out of its track. */
+.thread-lengths {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--fill-2);
 }
 
-.thread-picker-hint {
-  margin: 0;
-  font-size: 0.85em;
+.thread-lengths button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  line-height: 1.25;
+  color: var(--text-2);
+  background: none;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+.thread-lengths button span {
+  font-weight: 550;
+}
+
+.thread-lengths button small {
+  font-size: 11px;
   color: var(--text-3);
+}
+
+.thread-lengths button:hover:not(:disabled):not([aria-pressed="true"]) {
+  color: var(--text);
+  background: var(--fill-1);
+}
+
+.thread-lengths button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(31, 34, 51, 0.14), 0 0 0 1px var(--line);
+}
+
+.thread-lengths button[aria-pressed="true"] small {
+  color: var(--text-2);
+}
+
+.thread-lengths button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.thread-mode:focus-visible,
+.thread-lengths button:focus-visible,
+.thread-suggestion:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* On the start screen: topics to start from in one click. */
+.thread-try {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.thread-try-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.thread-suggestion-quiet {
+  border-style: dashed;
+  color: var(--text-2);
 }
 
 /* On the start screen: what the student got wrong last time. */
@@ -796,8 +1031,10 @@ a.source:hover {
   color: var(--text);
 }
 
-.thread-suggestion:hover {
-  background: var(--fill-2);
+.thread-suggestion:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-bg);
 }
 
 /* The answers to a question from the tutor, side by side, with "Other" last and its box underneath. */
@@ -888,11 +1125,13 @@ a.source:hover {
 
 /* The input box at the bottom of the thread. */
 .composer {
-  margin: 12px 18px 16px;
-  padding: 5px 6px;
+  margin: 8px 14px 14px;
+  padding: 6px 6px 6px 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  background: var(--fill-1);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(31, 34, 51, 0.06);
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 /* The buttons stay on the last line as the box grows. */
@@ -930,6 +1169,7 @@ a.source:hover {
 
 .composer:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg), 0 2px 8px rgba(31, 34, 51, 0.06);
 }
 
 /* One line to start with; SessionThread sets its height to fit the text, and three lines is the most. */
@@ -966,15 +1206,36 @@ a.source:hover {
   cursor: pointer;
 }
 
+.composer button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--fill-2);
+}
+
 .composer .composer-send {
+  border-radius: 50%;
   color: var(--on-accent);
   background: var(--accent);
+  transition: background 0.12s, transform 0.08s;
+}
+
+.composer .composer-send:hover:not(:disabled) {
+  color: var(--on-accent);
+  background: var(--accent-hover);
+}
+
+.composer .composer-send:active:not(:disabled) {
+  transform: scale(0.94);
 }
 
 .composer button:disabled {
   color: var(--text-disabled);
   background: none;
   cursor: default;
+}
+
+.composer .composer-send:disabled {
+  color: var(--text-disabled);
+  background: var(--fill-2);
 }
 
 /* What the tutor is doing while the student waits: the work, its latest step, and how long it has taken. */
@@ -1097,12 +1358,14 @@ a.source:hover {
 
 .thread-follow-up {
   margin: 10px 0 4px;
-  padding: 8px 14px;
+  padding: 8px 18px;
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: 999px;
   font: inherit;
+  font-weight: 600;
   color: var(--on-accent);
   background: var(--accent);
+  box-shadow: 0 1px 3px rgba(83, 74, 183, 0.3);
   cursor: pointer;
 }
 

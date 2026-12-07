@@ -1,5 +1,5 @@
 import "../session/session.css";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { animationStatus, useAnimationStatus } from "../session/animation.ts";
 import { getLearnerMemory, getTutorSource, type Working } from "../api.ts";
@@ -8,7 +8,7 @@ import { askOptions, atlasTitle, parseSession, type ClickCase, type CodeAnimatio
 import { inTarget } from "../session/grade.ts";
 import { lastTime, type LastTime } from "../session/lastTime.ts";
 import { liveSessions } from "../session/live.ts";
-import { LENGTHS, loadOptions, MODES, saveOptions, type SessionOptions } from "../session/options.ts";
+import { LENGTHS, loadOptions, MODES, saveOptions, stepsLabel, type SessionOptions } from "../session/options.ts";
 import { currentBeat, currentPart, currentStep, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
 
 const KIND_NAMES: Record<Part["kind"], string> = {
@@ -40,6 +40,23 @@ function startSession(request: string, notes: File | null): void {
   void liveSessions.start(request, notes, loadOptions()).then(selectIfNothing);
 }
 
+/** A small picture for each mode on its card. */
+const MODE_ICONS: Record<SessionOptions["mode"], ReactNode> = {
+  teach: <path d="M2 5.5C4.5 4 7.5 4 12 6c4.5-2 7.5-2 10-.5V19c-2.5-1.5-5.5-1.5-10 .5-4.5-2-7.5-2-10-.5zM12 6v13.5" />,
+  quiz: (
+    <>
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4M12 17.4v.1" />
+    </>
+  ),
+  exam: (
+    <>
+      <rect x="5" y="4" width="14" height="17" rx="2" />
+      <path d="M9 4V3h6v1M8.5 11l2 2 4-4M8.5 17h7" />
+    </>
+  ),
+};
+
 /** How the session will be run: teach, quiz or exam, and how long. Kept for next time. */
 function SessionPicker({ disabled }: { disabled: boolean }) {
   const [options, setOptions] = useState<SessionOptions>(loadOptions);
@@ -48,24 +65,46 @@ function SessionPicker({ disabled }: { disabled: boolean }) {
     setOptions(next);
     saveOptions(next);
   };
-  const hint = MODES.find((mode) => mode.value === options.mode)?.hint;
   return (
     <div className="thread-picker">
-      <div className="thread-segments" role="group" aria-label="How the session is run">
+      <span className="thread-picker-label" id="picker-mode">
+        Mode
+      </span>
+      <div className="thread-modes" role="group" aria-labelledby="picker-mode">
         {MODES.map((mode) => (
-          <button key={mode.value} type="button" aria-pressed={options.mode === mode.value} disabled={disabled} onClick={() => pick({ mode: mode.value })}>
-            {mode.label}
+          <button
+            key={mode.value}
+            type="button"
+            className="thread-mode"
+            aria-pressed={options.mode === mode.value}
+            disabled={disabled}
+            onClick={() => pick({ mode: mode.value })}
+          >
+            <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {MODE_ICONS[mode.value]}
+            </svg>
+            <span className="thread-mode-label">{mode.label}</span>
+            <span className="thread-mode-hint">{mode.hint}</span>
           </button>
         ))}
       </div>
-      <div className="thread-segments thread-segments-small" role="group" aria-label="How long the session is">
+      <span className="thread-picker-label" id="picker-length">
+        Length
+      </span>
+      <div className="thread-lengths" role="group" aria-labelledby="picker-length">
         {LENGTHS.map((length) => (
-          <button key={length.value} type="button" aria-pressed={options.length === length.value} disabled={disabled} onClick={() => pick({ length: length.value })}>
-            {length.label}
+          <button
+            key={length.value}
+            type="button"
+            aria-pressed={options.length === length.value}
+            disabled={disabled}
+            onClick={() => pick({ length: length.value })}
+          >
+            <span>{length.label}</span>
+            <small>{stepsLabel(options.mode, length.value)}</small>
           </button>
         ))}
       </div>
-      {hint && <p className="thread-picker-hint">{hint}</p>}
     </div>
   );
 }
@@ -675,12 +714,17 @@ function StartScreen({ state }: { state: PlayerState }) {
       <p>Tell the tutor a topic. It builds a study session on the model: it shows, asks you to click where, and explains from your notes and the atlas.</p>
       <SessionPicker disabled={state.pending} />
       {remembered && !state.pending && <LastTimeNote remembered={remembered} />}
-      <button type="button" className="thread-suggestion" disabled={state.pending} onClick={() => startSession(SUGGESTION, null)}>
-        Blood supply of the heart
-      </button>
-      <button type="button" className="thread-suggestion" disabled={state.pending} onClick={() => startSession("", null)}>
-        Just explore the model
-      </button>
+      <div className="thread-try">
+        <span className="thread-picker-label">Try</span>
+        <div className="thread-try-row">
+          <button type="button" className="thread-suggestion" disabled={state.pending} onClick={() => startSession(SUGGESTION, null)}>
+            Blood supply of the heart
+          </button>
+          <button type="button" className="thread-suggestion thread-suggestion-quiet" disabled={state.pending} onClick={() => startSession("", null)}>
+            Just explore the model
+          </button>
+        </div>
+      </div>
       {state.pending && (
         <p className="thread-status" role="status">
           {source === "agent" ? "The tutor is reading and planning. This can take a minute…" : "Starting your session…"}
@@ -914,6 +958,11 @@ export default function SessionThread() {
             ? "Exploring · select structures and ask about them"
             : `${atSummary ? "Summary" : `Part ${Math.min(index + 1, total)} of ${total}`} · ${state.live ? "from the backend" : "built-in sample"}`}
         </p>
+        {!exploring && total > 0 && (
+          <div className="thread-progress" aria-hidden="true">
+            <span style={{ width: `${(atSummary ? 1 : Math.min(index + 1, total) / total) * 100}%` }} />
+          </div>
+        )}
       </header>
 
       <div className="thread-scroll">
