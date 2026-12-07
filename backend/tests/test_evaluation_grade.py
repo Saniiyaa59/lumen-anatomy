@@ -85,7 +85,7 @@ def test_grading_needs_allow_spend_writes_a_line_per_item_and_skips_those_done(s
     assert "4 items to grade with gemini-4-argon" in capsys.readouterr().out
     assert grade.main([str(sample_run), "--allow-spend"], judge=grades(["supported"], [], [], [])) == 0
     lines = [json.loads(line) for line in (sample_run / "grades.jsonl").read_text().splitlines()]
-    assert len(lines) == 4 and lines[0]["mode"] == "teach" and lines[0]["kind"] == "click_case" and lines[0]["checklist"] == "v2"
+    assert len(lines) == 4 and lines[0]["mode"] == "teach" and lines[0]["kind"] == "click_case" and lines[0]["checklist"] == "v3"
     assert grade.main([str(sample_run), "--allow-spend"], judge=Gemini()) == 0  # nothing left, so nothing asked
 
     written = report.write_report(sample_run, report.load_run(sample_run))
