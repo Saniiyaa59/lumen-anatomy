@@ -5,13 +5,14 @@ import { getGroup, getStructure, structuresUnder } from "../registry.ts";
 import { COMPARE_COLOR, DAMAGE_COLOR, HIGHLIGHT_COLOR, LOST_COLOR, OXYGEN_POOR_GLOW, OXYGEN_RICH_GLOW } from "../viewer/colors.ts";
 import type { StructureBounds } from "../viewer/controller.ts";
 import { MAX_CODE_CHARS, SIDES, type Side } from "./format.ts";
+import { makeKit } from "./kit.ts";
 
 /*
  * Running an animation that arrives as JavaScript source: a `code_animation` part.
  *
- * The code is the body of a function that is given one object, `lumen`, and the
- * Three.js library as `THREE`. It sets the animation up and returns the function
- * to call on every frame:
+ * The code is the body of a function that is given one object, `lumen`, tested
+ * helpers built on it as `kit` (./kit.ts), and the Three.js library as `THREE`. It
+ * sets the animation up and returns the function to call on every frame:
  *
  *   const path = lumen.centerline("superior_vena_cava");
  *   const blood = lumen.dots(40, { color: lumen.colors.oxygenPoor });
@@ -200,8 +201,9 @@ export class AnimationRun {
     try {
       if (code.length > MAX_CODE_CHARS) throw new Error(`the code is ${code.length} characters long; the most allowed is ${MAX_CODE_CHARS}`);
       // The code runs one function further in, so that a name of its own such as `top` or `history` hides a blocked one instead of clashing with it.
-      const build = new Function("lumen", "THREE", ...BLOCKED, `"use strict";\nreturn (() => {\n${code}\n})();`);
-      const made: unknown = build(this.api(layer), THREE);
+      const build = new Function("lumen", "THREE", "kit", ...BLOCKED, `"use strict";\nreturn (() => {\n${code}\n})();`);
+      const lumen = this.api(layer);
+      const made: unknown = build(lumen, THREE, makeKit(lumen, centerlines));
       const hooks = typeof made === "function" ? { update: made } : ((made ?? {}) as { update?: unknown; enter?: unknown });
       if (typeof hooks.update !== "function" && typeof hooks.enter !== "function") {
         throw new Error("the code must return the function to call on every frame, return (t, dt) => { ... }, or an object with `enter(step)`, `update(t, dt)` or both");

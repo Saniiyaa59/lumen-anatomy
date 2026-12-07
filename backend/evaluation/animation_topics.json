@@ -1,0 +1,41 @@
+{
+  "about": "What evaluation/animations.py asks the agent to animate, to compare the guide that teaches `kit` with the guide that gives `lumen` alone. Each is one code_animation part, built as if a plan had asked for it: `title` is the plan's title and `intent` its note to the builder. `tests` says why the topic is here.",
+  "topics": [
+    {
+      "id": "left-heart",
+      "title": "Watch: blood through the left side of the heart",
+      "intent": "Follow oxygen-rich blood from the pulmonary veins through the left atrium and left ventricle into the aorta.",
+      "tests": "Close to the guide's own example: a control, where both guides should do well."
+    },
+    {
+      "id": "right-heart",
+      "title": "Watch: blood through the right side of the heart",
+      "intent": "Follow oxygen-poor blood from the superior and inferior venae cavae through the right atrium and right ventricle into the pulmonary trunk.",
+      "tests": "Two veins joining at a chamber, then out through another vessel: a route with more than one way in."
+    },
+    {
+      "id": "coronary-split",
+      "title": "Watch: the left coronary artery dividing",
+      "intent": "Follow blood from the aorta into the left coronary artery and on as it divides into the anterior interventricular (LAD) and circumflex arteries.",
+      "tests": "Blood dividing into two branches: a route has one path, so this needs two or a stream of its own."
+    },
+    {
+      "id": "coronary-sinus",
+      "title": "Watch: blood draining from the heart wall",
+      "intent": "Follow blood from the great cardiac vein along the coronary sinus into the right atrium.",
+      "tests": "Small veins, so a stream must stay narrow; and veins whose centre lines may be stored either way."
+    },
+    {
+      "id": "lad-blockage",
+      "title": "Watch: what a blockage in the LAD stops",
+      "intent": "Show blood flowing down the anterior interventricular artery, then a blockage partway along, with flow stopping beyond it while the circumflex keeps flowing.",
+      "tests": "Flow that changes from step to step and stops partway: more than a stream along a route."
+    },
+    {
+      "id": "valves-beat",
+      "title": "Watch: the valves through one heartbeat",
+      "intent": "Show which valves open and close as the ventricles squeeze and relax: the atrioventricular valves, then the aortic and pulmonary valves.",
+      "tests": "Mostly not flow along vessels, where the helpers fit least: checks that kit does not make this worse."
+    }
+  ]
+}

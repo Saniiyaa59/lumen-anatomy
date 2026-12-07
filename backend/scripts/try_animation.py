@@ -8,6 +8,10 @@ Run from backend/ with the venv active:
 
     python -m scripts.try_animation "Watch: blood through the left side of the heart" "Follow blood from the pulmonary veins to the aorta."
 
+`--arm raw` gives the agent the guide without `kit` (app/animation_guide.py), whatever
+ANIMATION_KIT says; `--arm kit` the guide with it. To compare the two over many
+animations, use evaluation/animations.py.
+
 There is no planning: the part is built as if a plan had asked for it. Every hand-in
 is printed with what the checks and the trial run said, so it can be seen how many
 tries the code took and why. The part is written to a JSON file as a session of one
@@ -41,17 +45,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("title", help="the part's title, as a plan would give it")
     parser.add_argument("intent", help="what the part should teach, as the plan's note to the builder")
     parser.add_argument("--request", help="what the student asked for; the title if not given")
+    parser.add_argument("--arm", choices=["kit", "raw"], help="teach the agent `kit`, or give it `lumen` alone; the ANIMATION_KIT setting if not given")
     parser.add_argument("--out", type=Path, default=Path("animation_trial.json"), help="where to write the session of one part")
     args = parser.parse_args(argv)
 
     usage = Usage()
     llm = ClaudeLLM()
-    agent = Agent(llm, get_region(), get_articles(), usage)
+    agent = Agent(llm, get_region(), get_articles(), usage, animation_kit=None if args.arm is None else args.arm == "kit")
     request = args.request or args.title
     item = PlannedPart("p1-animation", args.title, "code_animation", args.intent)
     brief = Brief(request=request, scope=Scope(can_show=[args.title], words_only=[]), plan=[item])
     started = time.time()
-    print(f"Model: {llm.model}, effort: {llm.effort}\nBuilding [code_animation] {args.title} ...")
+    print(f"Model: {llm.model}, effort: {llm.effort}, guide: {'kit' if agent.animation_kit else 'raw'}\nBuilding [code_animation] {args.title} ...")
 
     part = None
     try:

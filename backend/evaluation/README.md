@@ -23,6 +23,7 @@ Measures how well the tutor does, so the same numbers can be taken again after a
 - `plant.py`: checks the judge without needing anatomy knowledge. It plants one known defect in copies of a run's items (`DEFECTS`: the right answer marked wrong, feedback swapped, a number changed, an unrelated article cited, the answer in the title, an abbreviation on the right option only, a vague question, an absurd wrong option, a false fact marked as the tutor's own), grades the copies, and counts how many the judge catches, of all and of those whose original it passed on that check. Writes `planted-<model>.jsonl`.
 - `hand_sheet.py`: writes `hand-sheet.md` (every item as the judge reads it, with its cited articles and the checks, without any verdicts) and a blank `hand-grades.csv` to fill in. Free. `agree.py` reads the filled-in CSV like a judge's grades.
 - `agree.py`: compares two grade files for the same items (two judges, two runs, or a judge and a person): verdicts in common per check, Cohen's kappa, and every disagreement with both reasons. Free.
+- `animations.py`: compares the two animation guides, the one that teaches `kit` (the tested helpers in `frontend/src/session/kit.ts`) and the one with `lumen` alone. Each build is one code animation made without planning, as `scripts/try_animation.py` makes it, for each topic in `animation_topics.json`, each arm and each repeat, interleaved. Both arms run on the same code; only the guide differs, chosen per build (the `animation_kit` setting chooses it for the app). Records per build whether it was finished, hand-ins, those the trial sent back, tokens, cost, time, code length, steps, how many `kit` calls the code makes, and the trial run again (free, in Node). Writes `builds.jsonl`, a playable session for each animation, and `report.md`. Spends API credit (about $0.55 a build); `--pilot` is 4 builds.
 - `run.py`: runs every combination of topic, mode, length and student profile against a running backend, over HTTP like the browser.
 
 ## Running
@@ -39,6 +40,14 @@ Then, free, for the latest run (or name a folder):
 
 ```bash
 python -m evaluation.report
+```
+
+To compare the animation guides (spends API credit; without `--allow-spend` it only says how much):
+
+```bash
+python -m evaluation.animations --pilot --allow-spend
+python -m evaluation.animations --repeats 3 --allow-spend
+python -m evaluation.animations --report data/eval_runs/animations-<when>
 ```
 
 To grade a run's questions (a few cents each), then report again:

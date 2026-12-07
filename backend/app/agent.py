@@ -29,10 +29,11 @@ from typing import Any, Callable, Literal, Sequence
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app import measure, notes
-from app.animation_guide import GUIDE as ANIMATION_GUIDE
-from app.animation_guide import MAX_AGENT_CODE_CHARS
 from app.agent_tools import ANSWER_STUDENT_TOOL, ASK_STUDENT_TOOL, DECIDE_TOOL, LOOKUP_TOOLS, MAX_ASK_OPTIONS, MUST_SEE, SUBMIT_PART_TOOLS, SUBMIT_PLAN_TOOL, SUBMIT_SUMMARY_TOOL, run_lookup
+from app.animation_guide import MAX_AGENT_CODE_CHARS
+from app.animation_guide import guide as animation_guide
 from app.articles import Articles
+from app.config import settings
 from app.llm import LLM, LLMError, Usage
 from app.progress import Progress, describe_lookup
 from app.region import Region
@@ -296,8 +297,11 @@ def _read_parts(parts: Any, make_id: Callable[[int, str], str], most: int = 5) -
 
 
 class Agent:
-    def __init__(self, llm: LLM, region: Region, articles: Articles, usage: Usage | None = None, trial: Trial = try_animation):
+    def __init__(self, llm: LLM, region: Region, articles: Articles, usage: Usage | None = None, trial: Trial = try_animation, animation_kit: bool | None = None):
         self.llm = llm
+        # Whether it is taught `kit` for code animations; the setting's value if not given.
+        self.animation_kit = settings.animation_kit if animation_kit is None else animation_kit
+        self.animation_guide = animation_guide(self.animation_kit)
         self.region = region
         self.articles = articles
         self.trial = trial  # runs an animation's code before it is accepted; tests pass a stand-in
@@ -636,7 +640,7 @@ class Agent:
             f"Look up what you need, making all the lookups you already know you need in the same turn, then hand it in with {SUBMIT_PART_TOOLS[item.kind]['name']}. Leave view.side out: the code chooses the view."
         )
         if item.kind == "code_animation":
-            task += f"\n\n{ANIMATION_GUIDE}"
+            task += f"\n\n{self.animation_guide}"
         return self._work(task, SUBMIT_PART_TOOLS[item.kind], lambda raw: self._accept_part(brief, item, raw), stage=f"part {item.part_id}", brief=brief, doing=f"Building “{item.title}”")
 
     def repair(self, brief: Brief, part: CodeAnimation, error: str) -> CodeAnimation:
@@ -653,7 +657,7 @@ class Agent:
             f"Its steps, counted from 0 as the code counts them:\n{steps}\n\nIts code:\n\n```js\n{part.code}\n```\n\n"
             "Find the mistake, fix it, and hand the whole part in again with submit_code_animation: the code, and its steps and statements, "
             "which may stay as they were (give each statement its source again). Leave view.side out.\n\n"
-            f"{ANIMATION_GUIDE}"
+            f"{self.animation_guide}"
         )
         fixed = self._work(task, SUBMIT_PART_TOOLS["code_animation"], lambda raw: self._accept_part(brief, item, raw), stage=f"repair {part.id}", brief=brief, doing=f"Fixing the animation in “{part.title}”")
         assert isinstance(fixed, CodeAnimation)
@@ -814,7 +818,7 @@ class Agent:
         named = forbidden_names(part.code)
         if named:
             return [
-                f"part.code: uses {', '.join(named)}, which an animation may not. Only `lumen`, `THREE` and plain JavaScript are there; keep time with `t`, `dt` and `lumen.stepTime`. "
+                f"part.code: uses {', '.join(named)}, which an animation may not. Only {'`kit`, ' if self.animation_kit else ''}`lumen`, `THREE` and plain JavaScript are there; keep time with `t`, `dt` and `lumen.stepTime`. "
                 "If it is a name of your own, call it something else."
             ]
         for stage in (f"part {part.id}", f"repair {part.id}"):

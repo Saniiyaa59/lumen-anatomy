@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     llm_model: str = ""  # empty means the default in app/llm.py
     llm_effort: str = ""  # low, medium, high, xhigh or max; empty means high
+    # Whether the agent is taught `kit`, the tested helpers for code animations (app/animation_guide.py).
+    # Off gives it the guide from before them, with `lumen` alone, to compare the two (evaluation/animations.py).
+    animation_kit: bool = True
 
     # Where study sessions are saved, so they survive a restart, and how many days an untouched one is kept.
     sessions_db: Path = REPO_ROOT / "data" / "lumen.db"

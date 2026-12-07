@@ -387,7 +387,7 @@ class AnimationStep(_Model):
 class CodeAnimation(_Part):
     """An animation written as JavaScript, which the browser runs (frontend/src/session/animation.ts).
 
-    `code` is the body of a function that is given `lumen` and `THREE` and returns what
+    `code` is the body of a function that is given `lumen`, `kit` and `THREE` and returns what
     to call on every frame and on every change of step; docs/session_format.md lists what
     `lumen` offers. Unlike a scene it can't be checked by reading it: only its size is
     checked here, and whether it runs is found out by running it. `view` and `hide` are

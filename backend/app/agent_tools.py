@@ -332,7 +332,7 @@ SUBMIT_PART_TOOLS: dict[str, dict[str, Any]] = {
                         "required": ["title", "statements", "seconds"],
                     },
                 },
-                "code": {"type": "string", "description": "The body of a function given `lumen` and `THREE`, which returns { enter(step), update(t, dt) }."},
+                "code": {"type": "string", "description": "The body of a function, given what the animation guide describes, which returns { enter(step), update(t, dt) }."},
             },
             "required": ["title", "view", "hide", "statements", "steps", "code"],
         },
