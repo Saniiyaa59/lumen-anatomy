@@ -1377,3 +1377,245 @@ a.source:hover {
   opacity: 0.5;
   cursor: default;
 }
+
+/* ---- Voice: the tutor read aloud, and the microphone in the input box ---- */
+
+/* The header leaves room on the right for the speaker buttons. */
+.thread-header:has(.thread-voice) {
+  padding-right: 92px;
+}
+
+.thread-voice-group {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  transform: translateY(-50%);
+}
+
+.thread-voice,
+.thread-voice-more {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  color: var(--text-3);
+  background: none;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+
+.thread-voice {
+  width: 36px;
+  border-radius: 999px 0 0 999px;
+}
+
+.thread-voice-more {
+  width: 24px;
+  border-left: 1px solid var(--line);
+  border-radius: 0 999px 999px 0;
+}
+
+.thread-voice-more:hover,
+.thread-voice-more[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--fill-1);
+}
+
+.thread-voice-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The voice's settings, dropping down from the header's speaker buttons. */
+.voice-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  width: 280px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.voice-field > span:first-child {
+  display: flex;
+  justify-content: space-between;
+}
+
+.voice-field output {
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.voice-field select {
+  padding: 7px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+}
+
+.voice-field input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.voice-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.voice-try {
+  align-self: flex-start;
+  padding: 6px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-bg);
+  cursor: pointer;
+}
+
+.voice-try:hover {
+  border-color: var(--accent);
+}
+
+.voice-tip {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.thread-voice:hover {
+  color: var(--text);
+  background: var(--fill-1);
+}
+
+.thread-voice[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.thread-voice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* While the tutor is being read, its sound waves pulse. */
+.thread-voice[data-speaking="true"] .thread-voice-wave {
+  animation: voice-wave 1.1s ease-in-out infinite;
+}
+
+.thread-voice[data-speaking="true"] .thread-voice-wave-2 {
+  animation-delay: 0.2s;
+}
+
+@keyframes voice-wave {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* The microphone: red while it records, with a ring that breathes. */
+.composer .composer-mic[data-state="recording"] {
+  color: var(--on-accent);
+  background: var(--bad);
+  animation: mic-ring 1.4s ease-out infinite;
+}
+
+.composer .composer-mic[data-state="recording"]:hover {
+  color: var(--on-accent);
+  background: var(--bad-text);
+}
+
+@keyframes mic-ring {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 45%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--bad) 0%, transparent);
+  }
+}
+
+.composer-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-voice[data-speaking="true"] .thread-voice-wave,
+  .composer .composer-mic[data-state="recording"],
+  .composer-spinner {
+    animation: none;
+  }
+}
+
+/* "Listening…" or what went wrong, above the input. */
+.composer-voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 4px 6px !important;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.composer-voice-error {
+  color: var(--bad-text);
+}
+
+.composer-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bad);
+  animation: voice-wave 1.1s ease-in-out infinite;
+}

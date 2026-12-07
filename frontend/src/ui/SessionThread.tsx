@@ -1,7 +1,10 @@
 import "../session/session.css";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { animationStatus, useAnimationStatus } from "../session/animation.ts";
+import { canRecord, startRecording, transcribe, type Recording } from "../voice/recorder.ts";
+import { availableVoices, canSpeak, MAX_RATE, MIN_RATE, speak, stopSpeaking, useVoice, voiceStore } from "../voice/speak.ts";
+import { readCurrent, useReadAloud } from "../voice/useReadAloud.ts";
 import { getLearnerMemory, getTutorSource, type Working } from "../api.ts";
 import { selectionStore } from "../selection/store.ts";
 import { askOptions, atlasTitle, parseSession, type ClickCase, type CodeAnimation, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
@@ -336,7 +339,7 @@ function CaseControls({ part, outcome }: { part: ClickCase; outcome: CaseOutcome
       <p className="thread-question">{part.question}</p>
       {!done && <p className="thread-hint">Click the place on the model. Names are hidden for this case.</p>}
       {verdict && outcome?.statement && (
-        <div className="thread-feedback" data-verdict={verdict} role="status" ref={feedback}>
+        <div className="thread-feedback" data-verdict={verdict} role="status" ref={feedback} data-speak={`feedback-${part.id}-${outcome.attempts}-${verdict}`}>
           <strong>{verdict === "correct" ? "Correct" : verdict === "revealed" ? "The answer" : "Not quite"}</strong>
           <StatementView statement={outcome.statement} />
           {done && <p className="thread-hint">The correct stretch is shown in green.</p>}
@@ -400,13 +403,13 @@ function ChoiceControls({ part, outcome }: { part: MultipleChoice; outcome: Case
       )}
       <div ref={feedback}>
         {missed && !outcome?.correct && (
-          <div className="thread-feedback" data-verdict="wrong" role="status">
+          <div className="thread-feedback" data-verdict="wrong" role="status" data-speak={`feedback-${part.id}-miss-${outcome?.attempts}`}>
             <strong>Not quite</strong>
             <StatementView statement={missed.feedback} />
           </div>
         )}
         {done && (
-          <div className="thread-feedback" data-verdict={outcome?.correct ? "correct" : "revealed"} role="status">
+          <div className="thread-feedback" data-verdict={outcome?.correct ? "correct" : "revealed"} role="status" data-speak={`feedback-${part.id}-done`}>
             <strong>{outcome?.correct ? "Correct" : `The answer: ${right.text}`}</strong>
             <StatementView statement={right.feedback} />
           </div>
@@ -439,7 +442,7 @@ function PartCard({ part, step, state }: { part: Part; step: number; state: Play
     );
   }
   return (
-    <article className="thread-card thread-card-open" ref={card} aria-current="step">
+    <article className="thread-card thread-card-open" ref={card} aria-current="step" data-speak={`part-${part.id}`}>
       <p className="thread-kind">
         {step + 1}. {KIND_NAMES[part.kind]}
       </p>
@@ -487,7 +490,7 @@ function SummaryCard({ state }: { state: PlayerState }) {
     card.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);
   return (
-    <article className="thread-card thread-card-open" ref={card}>
+    <article className="thread-card thread-card-open" ref={card} data-speak="summary">
       <p className="thread-kind">Summary</p>
       {quizzes.length > 0 && (
         <>
@@ -569,6 +572,170 @@ function sendChat(text: string): void {
   void liveSessions.chat(text, selectionStore.getState().selected).then(selectIfNothing);
 }
 
+/** The microphone button's recording: idle, recording, then transcribing with the backend's Whisper until the text comes back. */
+function useVoiceInput(onText: (text: string) => void) {
+  const [state, setState] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const recording = useRef<Recording | null>(null);
+  const handler = useRef(onText);
+  handler.current = onText;
+  // Let go of the microphone if the box goes away mid-recording.
+  useEffect(() => () => recording.current?.cancel(), []);
+  const toggle = async () => {
+    setError(null);
+    if (state === "idle") {
+      stopSpeaking(); // so the tutor's voice isn't recorded
+      try {
+        recording.current = await startRecording();
+        setState("recording");
+      } catch {
+        setError("The microphone isn't available. Allow it for this page in the browser's address bar.");
+      }
+      return;
+    }
+    if (state !== "recording" || !recording.current) return;
+    setState("transcribing");
+    try {
+      const clip = await recording.current.stop();
+      recording.current = null;
+      const said = await transcribe(clip);
+      if (said) handler.current(said);
+      else setError("Nothing was heard. Try again a little closer to the microphone.");
+    } catch (failed) {
+      setError(`Couldn't transcribe that: ${failed instanceof Error ? failed.message : String(failed)}`);
+    } finally {
+      setState("idle");
+    }
+  };
+  return { state, error, toggle: () => void toggle() };
+}
+
+/** The voices on offer, again whenever the browser finishes loading its list (it loads after the page in Chrome). */
+function useVoices(): SpeechSynthesisVoice[] {
+  const [voices, setVoices] = useState(availableVoices);
+  useEffect(() => {
+    if (!canSpeak()) return;
+    const update = () => setVoices(availableVoices());
+    window.speechSynthesis.addEventListener("voiceschanged", update);
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", update);
+  }, []);
+  return voices;
+}
+
+const SAMPLE_LINE = "The right coronary artery starts above the right cusp of the aortic valve. It runs down the groove on the right side of the heart.";
+
+/** Which voice reads the tutor and how fast, with a line to try them on. Closes on Escape or a click outside. */
+function VoiceSettings({ onClose }: { onClose: () => void }) {
+  const { voice, rate } = useVoice();
+  const voices = useVoices();
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target && (panel.current?.contains(target) || target.closest(".thread-voice-more"))) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+  const best = voices[0]?.name;
+  return (
+    <div className="voice-panel" ref={panel} role="dialog" aria-label="Tutor voice">
+      <label className="voice-field">
+        <span>Voice</span>
+        <select
+          value={voice && voices.some((v) => v.name === voice) ? voice : ""}
+          onChange={(event) => {
+            voiceStore.setVoice(event.target.value || null);
+            speak(SAMPLE_LINE);
+          }}
+        >
+          <option value="">Best available{best ? ` (${best})` : ""}</option>
+          {voices.map((v) => (
+            <option key={v.name} value={v.name}>
+              {v.name} · {v.lang}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="voice-field">
+        <span>
+          Speed <output>{rate.toFixed(2).replace(/0$/, "")}×</output>
+        </span>
+        <input
+          type="range"
+          min={MIN_RATE}
+          max={MAX_RATE}
+          step={0.05}
+          value={rate}
+          onChange={(event) => voiceStore.setRate(Number(event.target.value))}
+          onPointerUp={() => speak(SAMPLE_LINE)}
+          onKeyUp={() => speak(SAMPLE_LINE)}
+        />
+        <span className="voice-scale" aria-hidden="true">
+          <span>Slower</span>
+          <span>Faster</span>
+        </span>
+      </label>
+      <button type="button" className="voice-try" onClick={() => speak(SAMPLE_LINE)}>
+        Play a sample
+      </button>
+      <p className="voice-tip">
+        For a more natural voice on a Mac, download a Premium voice (such as Ava or Zoe) in System Settings › Accessibility › Spoken Content › System
+        voice › Manage Voices, then reload this page.
+      </p>
+    </div>
+  );
+}
+
+/** The speaker button in the thread's header: read the tutor aloud or not, and the voice's settings beside it. Switching it on reads what is open now. */
+function VoiceToggle({ container }: { container: RefObject<HTMLElement | null> }) {
+  const { on, speaking } = useVoice();
+  const [settings, setSettings] = useState(false);
+  const closeSettings = useCallback(() => setSettings(false), []);
+  if (!canSpeak()) return null;
+  const toggle = () => {
+    voiceStore.setOn(!on);
+    if (!on) readCurrent(container.current);
+  };
+  const label = on ? "Stop reading the tutor aloud" : "Read the tutor aloud";
+  return (
+    <div className="thread-voice-group">
+      <button type="button" className="thread-voice" aria-pressed={on} data-speaking={on && speaking} title={label} aria-label={label} onClick={toggle}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor" fillOpacity={on ? 0.15 : 0} />
+          {on ? (
+            <>
+              <path className="thread-voice-wave" d="M15.5 8.5a5 5 0 0 1 0 7" />
+              <path className="thread-voice-wave thread-voice-wave-2" d="M18.5 5.5a9 9 0 0 1 0 13" />
+            </>
+          ) : (
+            <path d="m16 9 5 6M21 9l-5 6" />
+          )}
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="thread-voice-more"
+        aria-label="Voice and speed"
+        title="Voice and speed"
+        aria-expanded={settings}
+        onClick={() => setSettings(!settings)}
+      >
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      {settings && <VoiceSettings onClose={closeSettings} />}
+    </div>
+  );
+}
+
 /**
  * The box at the bottom of the thread: say what you need, and attach your notes as a PDF.
  * With `onReply` it sends what is typed there instead (an answer to the tutor, or a
@@ -581,6 +748,10 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const blocked = (inSession && !onReply) || busy;
+  const voice = useVoiceInput((said) => {
+    setText((typed) => (typed.trim() === "" ? said : `${typed.trimEnd()} ${said}`));
+    box.current?.focus();
+  });
   // The box is as tall as what is typed in it, up to the three lines its styles allow; past that it scrolls.
   useLayoutEffect(() => {
     const area = box.current;
@@ -631,6 +802,17 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
           </button>
         </p>
       )}
+      {voice.state === "recording" && (
+        <p className="composer-voice" role="status">
+          <span className="composer-rec-dot" aria-hidden="true" />
+          Listening… click the square when you're done.
+        </p>
+      )}
+      {voice.error && (
+        <p className="composer-voice composer-voice-error" role="alert">
+          {voice.error}
+        </p>
+      )}
       <div className="composer-row">
         <input type="file" accept="application/pdf,.pdf" hidden ref={picker} onChange={pick} />
         <button
@@ -655,6 +837,31 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
           placeholder={label}
           aria-label={label}
         />
+        {canRecord() && (
+          <button
+            type="button"
+            className="composer-icon composer-mic"
+            data-state={voice.state}
+            disabled={(blocked && voice.state === "idle") || voice.state === "transcribing"}
+            title={voice.state === "recording" ? "Stop and transcribe" : voice.state === "transcribing" ? "Transcribing…" : "Speak instead of typing"}
+            aria-label={voice.state === "recording" ? "Stop recording" : "Speak instead of typing"}
+            aria-pressed={voice.state === "recording"}
+            onClick={voice.toggle}
+          >
+            {voice.state === "transcribing" ? (
+              <span className="composer-spinner" aria-hidden="true" />
+            ) : voice.state === "recording" ? (
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+              </svg>
+            )}
+          </button>
+        )}
         <button type="submit" className="composer-send" disabled={blocked || text.trim() === ""} aria-label={onReply ? "Send" : "Start the session"}>
           <svg
             viewBox="0 0 24 24"
@@ -752,10 +959,10 @@ function StartScreen({ state }: { state: PlayerState }) {
 }
 
 /** Something said mid-session: the student's words as a bubble, the tutor's answer as a card with its sources. */
-function MessageView({ message }: { message: SessionMessage }) {
+function MessageView({ message, speakId }: { message: SessionMessage; speakId?: string }) {
   if (message.from === "student") return <p className="thread-bubble">{message.text}</p>;
   return (
-    <article className="thread-card thread-card-open">
+    <article className="thread-card thread-card-open" data-speak={speakId}>
       <p className="thread-kind">Tutor</p>
       {message.text && <p>{message.text}</p>}
       {message.statements.map((statement, i) => (
@@ -817,13 +1024,16 @@ function QuestionChoices({ options, onReply }: { options: readonly string[]; onR
 /** Before the plan: the tutor's questions and the student's answers, with the open question's answers as buttons. */
 function Conversation({ asking, state }: { asking: Asking; state: PlayerState }) {
   const reply = (text: string) => void liveSessions.reply(text).then(selectIfNothing);
+  const scroll = useRef<HTMLDivElement>(null);
+  useReadAloud(scroll);
   return (
     <aside className="thread" aria-label="Study session">
       <header className="thread-header">
         <h2>{asking.request}</h2>
         <p>Before planning</p>
+        <VoiceToggle container={scroll} />
       </header>
-      <div className="thread-scroll">
+      <div className="thread-scroll" ref={scroll}>
         <p className="thread-bubble">{asking.request}</p>
         {asking.chat.map((line, index) =>
           line.from === "student" ? (
@@ -831,7 +1041,7 @@ function Conversation({ asking, state }: { asking: Asking; state: PlayerState })
               {line.text}
             </p>
           ) : (
-            <article className="thread-card thread-card-open" key={index}>
+            <article className="thread-card thread-card-open" key={index} data-speak={`asking-${index}`}>
               <p className="thread-kind">Tutor</p>
               <p>{line.text}</p>
             </article>
@@ -927,6 +1137,12 @@ export default function SessionThread() {
   const { session, index } = state;
   const waiting = quizIsOpen(state);
   useSessionKeys(state);
+  const scroll = useRef<HTMLDivElement>(null);
+  useReadAloud(scroll);
+  // Stop reading when the session is closed.
+  useEffect(() => {
+    if (!session) stopSpeaking();
+  }, [session]);
 
   if (!session && state.asking) return <Conversation asking={state.asking} state={state} />;
   if (!session) {
@@ -963,9 +1179,10 @@ export default function SessionThread() {
             <span style={{ width: `${(atSummary ? 1 : Math.min(index + 1, total) / total) * 100}%` }} />
           </div>
         )}
+        <VoiceToggle container={scroll} />
       </header>
 
-      <div className="thread-scroll">
+      <div className="thread-scroll" ref={scroll}>
         {/* What was said before any part: the request itself is among it, so it isn't shown twice. */}
         {early.length === 0 && !exploring && <p className="thread-bubble">{session.request}</p>}
         {exploring && early.length === 0 && (
@@ -978,7 +1195,7 @@ export default function SessionThread() {
           </article>
         )}
         {early.map((message, i) => (
-          <MessageView message={message} key={i} />
+          <MessageView message={message} key={i} speakId={`message-${state.messages.indexOf(message)}`} />
         ))}
 
         {!exploring && (
@@ -1015,7 +1232,7 @@ export default function SessionThread() {
             {state.messages
               .filter((message) => message.after >= 0 && Math.min(message.after, shown.length - 1) === step)
               .map((message, i) => (
-                <MessageView message={message} key={i} />
+                <MessageView message={message} key={i} speakId={`message-${state.messages.indexOf(message)}`} />
               ))}
           </Fragment>
         ))}

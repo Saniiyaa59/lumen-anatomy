@@ -10,3 +10,6 @@ trimesh==5.2.1
 pypdf==7.1.0
 # The session agent (app/llm.py)
 anthropic==2.8.0
+# Speech to text for the chat's microphone, Whisper run locally (app/speech.py)
+faster-whisper==1.2.1
+av==15.1.0  # faster-whisper 1.2.1 passes metadata_errors to av.open, which PyAV 16 removed

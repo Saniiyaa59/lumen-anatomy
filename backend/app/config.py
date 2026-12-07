@@ -27,5 +27,8 @@ class Settings(BaseSettings):
     # How many days the tutor keeps what it remembers about a student (learners.py) after their last session.
     learner_days: float = 180
 
+    # Whisper model for the chat's microphone (app/speech.py): tiny, base, small, medium or large-v3.
+    whisper_model: str = "small"
+
 
 settings = Settings()
