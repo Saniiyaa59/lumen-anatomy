@@ -1676,3 +1676,18 @@ a.source:hover {
   background: var(--bad);
   animation: voice-wave 1.1s ease-in-out infinite;
 }
+
+/* Takes the step of the animation off the message about to be sent. */
+.composer-step-off {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.composer-step-off:hover {
+  color: var(--text);
+}

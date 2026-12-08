@@ -154,6 +154,8 @@ export interface ChatMessage {
   text: string
   selected: readonly string[]
   part_id: string | null
+  /** The step of the code animation on screen, counted from 0, when the question is asked from it. */
+  step?: number
 }
 
 export function chat(sessionId: string, message: ChatMessage): Promise<unknown> {

@@ -51,6 +51,15 @@ export interface SessionMessage {
    * their words; shown under the message. Left out when nothing was selected.
    */
   about?: string[];
+  /** The step of the code animation the student asked from, which went to the tutor with their words; shown under the message. */
+  step?: AskedStep;
+}
+
+/** A step of a code animation, as a question asked from it names it: counted from 1, of how many, and its title. */
+export interface AskedStep {
+  number: number;
+  of: number;
+  title: string;
 }
 
 export interface PlayerState {

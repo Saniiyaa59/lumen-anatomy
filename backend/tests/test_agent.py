@@ -9,12 +9,13 @@ import copy
 import json
 import threading
 from types import SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import measure, sessions
-from app.agent import MAX_HAND_INS, Agent, AgentError, Brief, NoteFact, PlannedPart, Turn, sources_used
+from app.agent import MAX_HAND_INS, PART_ADAPTER, Agent, AgentError, Brief, ChatAnswer, NoteFact, PlannedPart, StepAsked, Turn, sources_used
 from app.agent_tools import LOOKUP_TOOLS, SUBMIT_PART_TOOLS, run_lookup
 from app.articles import get_articles
 from app.llm import LLMError, Usage
@@ -1156,3 +1157,58 @@ def test_a_reply_that_is_thrown_away_is_still_counted():
     with pytest.raises(LLMError):
         agent._ask([{"role": "user", "content": "x"}])
     assert (usage.calls, usage.output_tokens, usage.input_tokens, usage.cache_read_tokens) == (1, 40_000, 10, 5)
+
+
+# Asking about the step of an animation
+
+def test_a_question_asked_from_a_step_of_an_animation_tells_the_agent_that_step():
+    agent, llm = agent_with(answer_student=[answer()])
+    step = StepAsked(number=2, of=3, title="Into the ventricle", notes=["The tricuspid valve opens.", "The ventricle fills."])
+    agent.chat(Brief(request="x"), "why does it go that way?", [RCA], "Blood through the right side", step)
+    task = llm.asked[0][1][0]["content"]
+    assert 'step 2 of 3 of its animation, "Into the ventricle"' in task
+    assert "The tricuspid valve opens. The ventricle fills." in task
+
+
+def test_a_question_without_a_step_says_nothing_of_one():
+    agent, llm = agent_with(answer_student=[answer()])
+    agent.chat(Brief(request="x"), "what is this?", [], "Blood through the right side")
+    assert "of its animation" not in llm.asked[0][1][0]["content"]
+
+
+class _Listening:
+    """Stands in for the agent in a session: remembers how chat was called."""
+
+    def __init__(self):
+        self.asked = []
+
+    def chat(self, brief, text, selected, on_screen, on_step=None):
+        self.asked.append((on_screen, on_step))
+        return ChatAnswer(statements=[], point_to=[], new_plan=None)
+
+
+def test_the_session_passes_on_the_step_of_the_animation_on_screen_and_ignores_others():
+    steps = [
+        {"title": "Into the atrium", "statements": [own("The venae cavae empty into the right atrium.")], "seconds": 6},
+        {"title": "Into the ventricle", "statements": [own("The tricuspid valve opens as the ventricle relaxes.")], "seconds": 8},
+    ]
+    animation = PART_ADAPTER.validate_python(
+        {**animation_draft(), "id": "p3-flow", "kind": "code_animation", "view": {"look_at": ["right_atrium"], "side": "anterior"}, "steps": steps}
+    )
+    demo = SimpleNamespace(id="p1-demo", title="Where the right coronary artery runs")  # any part that is not an animation
+    listening = _Listening()
+    tutor = sessions.AgentTutor(listening, Brief(request="x", built=[demo, animation]))
+
+    tutor.chat("why?", [], "p3-flow", 1)
+    tutor.chat("why?", [], "p3-flow", 7)  # a step the part doesn't have
+    tutor.chat("why?", [], "p1-demo", 0)  # not an animation
+    tutor.chat("why?", [], "p3-flow")
+
+    asked, beyond, demo_step, without = listening.asked
+    assert asked == ("Blood through the right side", StepAsked(number=2, of=2, title="Into the ventricle", notes=["The tricuspid valve opens as the ventricle relaxes."]))
+    assert beyond == ("Blood through the right side", None) and without == ("Blood through the right side", None)
+    assert demo_step[1] is None
+
+
+def test_a_step_counted_below_zero_is_refused():
+    assert client.post("/api/sessions/anything/chat", json={"text": "hi", "step": -1}).status_code == 422

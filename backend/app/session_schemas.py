@@ -504,6 +504,8 @@ class ChatRequest(_Model):
     text: Text
     selected: list[str] = Field(default_factory=list)  # structure ids selected on the model, so "this" can be understood
     part_id: str | None = None  # the part on screen, if any
+    # The step of the code animation on screen, counted from 0, when the student asks about it. Left out to ask without it.
+    step: int | None = Field(default=None, ge=0)
 
 
 class ChatReply(_Model):

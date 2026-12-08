@@ -14,7 +14,7 @@ import { inTarget } from "../session/grade.ts";
 import { lastTime, type LastTime } from "../session/lastTime.ts";
 import { liveSessions } from "../session/live.ts";
 import { LENGTHS, loadOptions, MODES, saveOptions, stepsLabel, type SessionOptions } from "../session/options.ts";
-import { currentBeat, currentPart, currentStep, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
+import { currentBeat, currentPart, currentStep, playerStore, questionIsOpen, quizIsOpen, usePlayer, followUpRequest, quizResults, type Asking, type AskedStep, type CaseOutcome, type PlayerState, type QuizResult, type SessionMessage } from "../session/player.ts";
 
 const KIND_NAMES: Record<Part["kind"], string> = {
   demonstration: "Demonstration",
@@ -584,8 +584,8 @@ function AboutPills({ structureIds }: { structureIds: readonly string[] }) {
  * points to is selected only if they had nothing selected; otherwise their selection stays
  * and the answer offers "Show on model".
  */
-function sendChat(text: string): void {
-  void liveSessions.chat(text, selectionStore.getState().selected).then(selectIfNothing);
+function sendChat(text: string, step: number | null = null): void {
+  void liveSessions.chat(text, selectionStore.getState().selected, step).then(selectIfNothing);
 }
 
 /** The microphone button's recording: idle, recording, then transcribing with the backend's Whisper until the text comes back. */
@@ -795,16 +795,41 @@ function Composer({
   busy,
   onReply,
   sendsSelection = false,
+  asksFromStep = false,
 }: {
   inSession: boolean;
   busy: boolean;
-  onReply?: (text: string) => void;
+  /** `step` is the step of the code animation on screen that goes with the message, counted from 0, or null. */
+  onReply?: (text: string, step: number | null) => void;
   /** Whether what is selected on the model goes to the tutor with the message; then the box says what that is. */
   sendsSelection?: boolean;
+  /**
+   * Whether, while a code animation is on screen, the step it is on goes to the tutor with the message.
+   * The box says which, and the student can take it off for that message. The animation pauses while they type.
+   */
+  asksFromStep?: boolean;
 }) {
   const [text, setText] = useState("");
   const { selected } = useSelection();
   const about = sendsSelection ? selected : [];
+  const shown = currentStep(usePlayer());
+  const step = asksFromStep ? shown : null;
+  // The step the student took off the message, as "part id:step"; another step goes with it again.
+  const [leftOut, setLeftOut] = useState<string | null>(null);
+  const withStep = step !== null && leftOut !== `${step.animation.id}:${step.step}`;
+  // The animation this box paused when the student began to type, to play again if they leave it without sending anything.
+  const pausedFor = useRef<string | null>(null);
+  const pauseToType = () => {
+    if (!step || step.paused) return;
+    playerStore.setPaused(true);
+    pausedFor.current = step.animation.id;
+  };
+  const playOnIfNothingTyped = () => {
+    const paused = pausedFor.current;
+    pausedFor.current = null;
+    if (paused === null || text.trim() !== "") return;
+    if (currentStep(playerStore.getState())?.animation.id === paused) playerStore.setPaused(false);
+  };
   const [notes, setNotes] = useState<File | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -833,8 +858,11 @@ function Composer({
     const request = text.trim();
     if (blocked || request === "") return;
     if (onReply) {
-      onReply(request);
+      onReply(request, withStep ? step.step : null);
       setText("");
+      // The animation stays paused on the step asked about, for the answer to be read against; the next message has the step again.
+      pausedFor.current = null;
+      setLeftOut(null);
       return;
     }
     startSession(request, notes);
@@ -869,6 +897,17 @@ function Composer({
           <AboutPills structureIds={about} />
         </p>
       )}
+      {step && withStep && (
+        <p className="composer-about" title="The tutor is told which step of the animation you are asking from, and what it says">
+          <span className="about-label">Asking from:</span>
+          <span className="about-pill">
+            Step {step.step + 1} of {step.animation.steps.length}: {step.animation.steps[step.step].title}
+          </span>
+          <button type="button" className="composer-step-off" aria-label="Ask without this step" title="Ask without this step" onClick={() => setLeftOut(`${step.animation.id}:${step.step}`)}>
+            ×
+          </button>
+        </p>
+      )}
       {voice.state === "recording" && (
         <p className="composer-voice" role="status">
           <span className="composer-rec-dot" aria-hidden="true" />
@@ -900,6 +939,8 @@ function Composer({
           value={text}
           disabled={blocked}
           onChange={(event) => setText(event.target.value)}
+          onFocus={pauseToType}
+          onBlur={playOnIfNothingTyped}
           onKeyDown={sendOnEnter}
           placeholder={label}
           aria-label={label}
@@ -1025,23 +1066,34 @@ function StartScreen({ state }: { state: PlayerState }) {
   );
 }
 
-/** The student's words as a bubble, with what they had selected under it when that went to the tutor too. */
-function Said({ text, about }: { text: string; about?: readonly string[] }) {
-  if (!about || about.length === 0) return <p className="thread-bubble">{text}</p>;
+/** The student's words as a bubble, with what they had selected, and the step of the animation they asked from, under it when that went to the tutor too. */
+function Said({ text, about, step }: { text: string; about?: readonly string[]; step?: AskedStep }) {
+  const hasAbout = about !== undefined && about.length > 0;
+  if (!hasAbout && !step) return <p className="thread-bubble">{text}</p>;
   return (
     <div className="thread-said">
       <p className="thread-bubble">{text}</p>
-      <p className="thread-about">
-        <span className="about-label">Asked about:</span>
-        <AboutPills structureIds={about} />
-      </p>
+      {hasAbout && (
+        <p className="thread-about">
+          <span className="about-label">Asked about:</span>
+          <AboutPills structureIds={about} />
+        </p>
+      )}
+      {step && (
+        <p className="thread-about">
+          <span className="about-label">Asked from:</span>
+          <span className="about-pill">
+            Step {step.number} of {step.of}: {step.title}
+          </span>
+        </p>
+      )}
     </div>
   );
 }
 
 /** Something said mid-session: the student's words as a bubble, the tutor's answer as a card with its sources. */
 function MessageView({ message, speakId }: { message: SessionMessage; speakId?: string }) {
-  if (message.from === "student") return <Said text={message.text} about={message.about} />;
+  if (message.from === "student") return <Said text={message.text} about={message.about} step={message.step} />;
   return (
     <article className="thread-card thread-card-open" data-speak={speakId}>
       <p className="thread-kind">Tutor</p>
@@ -1364,7 +1416,7 @@ export default function SessionThread() {
           )}
         </nav>
       )}
-      <Composer inSession busy={state.pending} onReply={state.live ? sendChat : undefined} sendsSelection={state.live} />
+      <Composer inSession busy={state.pending} onReply={state.live ? sendChat : undefined} sendsSelection={state.live} asksFromStep={state.live} />
     </aside>
   );
 }
