@@ -8,7 +8,7 @@ sessions. That happened once, on 2026-11-14.
 
 import pytest
 
-from app import sessions, store
+from app import sessions, skills, store
 from app.llm import ClaudeLLM
 
 
@@ -22,6 +22,19 @@ def never_call_claude(monkeypatch):
 
     monkeypatch.setattr(ClaudeLLM, "ask", refuse)
     monkeypatch.setattr(sessions, "make_agent", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_skills_of_the_developers(monkeypatch, tmp_path):
+    """Whatever .env says: skills and the critic are off unless a test turns them on, and no skill is read from or saved to the developer's data/skills."""
+    monkeypatch.setattr(skills.settings, "animation_skills", False)
+    monkeypatch.setattr(skills.settings, "animation_critic", False)
+    monkeypatch.setattr(skills.settings, "critic_model", "")
+    monkeypatch.setattr(skills.settings, "critic_send_backs", 1)
+    monkeypatch.setattr(skills.settings, "skills_dir", tmp_path / "skills")
+    skills.get_library.cache_clear()
+    yield
+    skills.get_library.cache_clear()
 
 
 @pytest.fixture(autouse=True)

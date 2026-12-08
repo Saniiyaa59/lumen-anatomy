@@ -428,6 +428,7 @@ def _dump_brief(brief: Brief) -> dict[str, Any]:
         "notebook": [asdict(checked) for checked in brief.notebook],
         "mode": brief.mode,
         "length": brief.length,
+        "selected": brief.selected,
     }
 
 
@@ -450,6 +451,7 @@ def _restore_brief(session_id: str, data: dict[str, Any]) -> Brief:
         notebook=[Checked.from_json(checked) for checked in data.get("notebook", [])],
         mode=data.get("mode", "teach"),  # sessions saved before modes were teach sessions
         length=data.get("length", "standard"),
+        selected=data.get("selected", []),  # sessions saved before the selection went with the request have none
     )
 
 
@@ -621,7 +623,9 @@ def start_session(body: StartRequest) -> SessionStart | TutorQuestion:
             _progress[session_id] = agent.progress
             if body.progress_key:
                 _progress[body.progress_key] = agent.progress
-            brief = Brief(request=request, history=history, mode=body.mode, length=body.length)
+            # What they had selected goes with what they asked; ids the model doesn't have are dropped, and with nothing asked it means nothing.
+            selected = [i for i in body.selected if i in get_region().structures] if request else []
+            brief = Brief(request=request, history=history, mode=body.mode, length=body.length, selected=selected)
             if body.notes:
                 brief.notes_file = body.notes.filename
                 brief.pages = read_pages(notes)

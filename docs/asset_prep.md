@@ -43,6 +43,16 @@ The only input is `assets/regions/heart/region.json`, which lists Z-Anatomy obje
 | `assets/regions/heart/centerlines.json` | For each of the 23 vessels, the path down its middle as pieces. Each piece has its points, the tube radius at each point, its length, and where it branches off another piece. |
 | `assets/text/z_anatomy_articles.jsonl` | 3,821 description articles, one per line: `key`, `text`, `source_url`. Entries with identical text carry `same_as` in place of the text. |
 
+One more file is worked out from those, with no Blender, and must be written again after every export (from `backend/` with the venv active; it takes about a minute):
+
+```bash
+python -m scripts.middles
+```
+
+| Output | What it holds |
+| --- | --- |
+| `assets/regions/heart/middles.json` | For each of the 41 structures, a point inside it: what `lumen.center(id)` gives an animation. The middle of a structure's box is used when it is inside the structure (18 of them); otherwise the point halfway along a vessel's trunk (12), the middle of a chamber's cavity (the left atrium), or the nearest point of a leaflet's or muscle's surface (10). `backend/app/middles.py` says how. |
+
 Coordinates in the JSON files match the GLB: metres, +Y up. Structure ids are the atlas' names in lower case with underscores, for example `anterior_interventricular_artery`. A group such as the aortic valve is no longer one structure: it is a group whose members are its three leaflets.
 
 Check the export from `backend/` with the venv active (the test suite runs the same check):

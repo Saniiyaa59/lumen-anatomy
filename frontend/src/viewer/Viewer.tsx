@@ -3,6 +3,8 @@ import { displayName } from '../registry.ts'
 import { selectionStore } from '../selection/store.ts'
 import { playerStore } from '../session/player.ts'
 import { Stage } from '../session/stage.ts'
+import { noteEditor } from '../structureNotes/editor.ts'
+import { useStructureNotes } from '../structureNotes/useStructureNotes.ts'
 import { visibilityStore } from '../visibility/store.ts'
 import { SceneController } from './controller.ts'
 
@@ -29,15 +31,18 @@ interface ViewerProps {
   showLabels: boolean
   /** Whether hovering a structure shows its name. Off while a case is asking for a place. */
   showNames: boolean
+  /** Whether a note icon floats on each structure the student has a note on. */
+  showNoteMarks: boolean
   ref?: Ref<ViewerHandle>
 }
 
-export default function Viewer({ showLabels, showNames, ref }: ViewerProps) {
+export default function Viewer({ showLabels, showNames, showNoteMarks, ref }: ViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
   const controllerRef = useRef<SceneController | null>(null)
   const stageRef = useRef<Stage | null>(null)
   const [loadState, setLoadState] = useState<LoadState>('loading')
+  const notes = useStructureNotes()
   // Read by the hover callback below, which is set up once.
   const showNamesRef = useRef(showNames)
   useEffect(() => {
@@ -81,6 +86,12 @@ export default function Viewer({ showLabels, showNames, ref }: ViewerProps) {
       }
     }
 
+    // The icon floating on a structure brings up the student's note on it, and selects the structure the note is about.
+    controller.onNoteMark = (structureId) => {
+      if (!selectionStore.getState().selected.includes(structureId)) selectionStore.set([structureId])
+      noteEditor.show(structureId, false)
+    }
+
     if (import.meta.env.DEV) {
       window.lumen = controller
       window.lumenSelection = selectionStore
@@ -99,6 +110,10 @@ export default function Viewer({ showLabels, showNames, ref }: ViewerProps) {
   useEffect(() => {
     controllerRef.current?.setLabelsVisible(showLabels)
   }, [showLabels])
+
+  useEffect(() => {
+    controllerRef.current?.setNoteMarks(showNoteMarks ? Object.keys(notes) : [])
+  }, [notes, showNoteMarks])
 
   return (
     <>

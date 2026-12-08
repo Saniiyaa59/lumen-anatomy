@@ -15,6 +15,7 @@ from typing import Any
 from app import measure, notes
 from app.articles import Articles
 from app.region import Region
+from app.skills import MAX_DESCRIPTION_CHARS, MAX_EXAMPLES, MAX_NEW_SKILLS, MIN_EXAMPLES
 from app.session_schemas import MAX_STEP_SECONDS, MAX_STEP_STATEMENTS, MAX_STEP_TITLE_CHARS, MAX_STEPS, MIN_STEP_SECONDS, MIN_STEPS
 
 READ_LIMIT = 8000  # characters of an article returned by read_article
@@ -332,11 +333,49 @@ SUBMIT_PART_TOOLS: dict[str, dict[str, Any]] = {
                         "required": ["title", "statements", "seconds"],
                     },
                 },
-                "code": {"type": "string", "description": "The body of a function given `lumen` and `THREE`, which returns { enter(step), update(t, dt) }."},
+                "code": {"type": "string", "description": "The body of a function, given what the animation guide describes, which returns { enter(step), update(t, dt) }."},
             },
             "required": ["title", "view", "hide", "statements", "steps", "code"],
         },
     },
+}
+
+# With skills on (app/skills.py), an animation is handed in with the skills it adds, and the agent can read the ones it has.
+READ_SKILL_TOOL: dict[str, Any] = {
+    "name": "read_skill",
+    "description": "Read the code of one of your saved skills, with the inputs it was tried on, to see exactly what it does and returns before you call it.",
+    "input_schema": {"type": "object", "properties": {"name": {"type": "string", "description": "The skill's name, without `skills.`"}}, "required": ["name"]},
+}
+_NEW_SKILLS = {
+    "type": "array",
+    "maxItems": MAX_NEW_SKILLS,
+    "description": (
+        "Optional. Moves this animation's code calls as `skills.<name>(...)` that a later animation could call too, written as the animation guide says. "
+        "Each is run on its examples before it is kept. Leave it out when nothing here would serve another animation."
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "camelCase, saying what it does: flowThrough, beatChambers."},
+            "description": {"type": "string", "description": f"One or two sentences, at most {MAX_DESCRIPTION_CHARS} characters: what it does, what its inputs are, what it returns. This is all you will see of it next time."},
+            "inputs": {"type": "string", "description": 'Its argument list, in brackets: "(stops, { color, count = 240 })".'},
+            "code": {"type": "string", "description": "One JavaScript function expression. It sees `lumen`, `THREE` and `skills`."},
+            "examples": {
+                "type": "array",
+                "minItems": MIN_EXAMPLES,
+                "maxItems": MAX_EXAMPLES,
+                "items": {"type": "string"},
+                "description": "Argument lists to run it on, as JavaScript, on structures other than this animation's.",
+            },
+        },
+        "required": ["name", "description", "inputs", "code", "examples"],
+    },
+}
+_ANIMATION_TOOL = SUBMIT_PART_TOOLS["code_animation"]
+SUBMIT_ANIMATION_WITH_SKILLS_TOOL: dict[str, Any] = {
+    **_ANIMATION_TOOL,
+    "description": _ANIMATION_TOOL["description"] + " New skills go in with it.",
+    "input_schema": {**_ANIMATION_TOOL["input_schema"], "properties": {**_ANIMATION_TOOL["input_schema"]["properties"], "new_skills": _NEW_SKILLS}},
 }
 
 _PART_KINDS = list(SUBMIT_PART_TOOLS)

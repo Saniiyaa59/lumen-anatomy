@@ -16,7 +16,7 @@ interface SessionMenuProps {
 }
 
 /**
- * The menu under the top bar's "Lumen" button: start a new session, and reopen past ones.
+ * The menu under the top bar's "Frank" button: start a new session, and reopen past ones.
  *
  * It closes when something in it is chosen, on Escape, and on a click anywhere
  * else. The history is kept in this browser only (see session/history.ts).

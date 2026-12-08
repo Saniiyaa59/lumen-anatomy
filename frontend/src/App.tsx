@@ -58,12 +58,18 @@ function isTyping(target: EventTarget | null): boolean {
 export default function App() {
   const [backend, setBackend] = useState<BackendState>('checking')
   const [showLabels, setShowLabels] = useState(true)
+  // The student's own notes: off takes the note icons off the model. A note can still be opened from its chip.
+  const [showNotes, setShowNotes] = useState(true)
   const [popover, setPopover] = useState<Popover>(null)
   const [threadWidth, setThreadWidth] = useState(() => clampThread(Number(readSetting(WIDTH_KEY)) || THREAD_WIDTH))
   const viewerRef = useRef<ViewerHandle>(null)
   const player = usePlayer()
   const inSession = player.session !== null
+  // A session with a plan is showing things on the model: fading, tinting and moving structures. The note icons would sit over that,
+  // so they are put away until it is closed. Exploring has no plan and leaves the model as it is, so they stay.
+  const playing = (player.session?.plan.length ?? 0) > 0
   // While a case asks for a place, or a question asks what is highlighted, names on the model would give it away.
+  // So would the student's own notes, which are put away for as long.
   const namesHidden = namesGiveAway(player)
 
   useEffect(() => {
@@ -112,7 +118,7 @@ export default function App() {
   return (
     <div className="app">
       <main className="stage">
-        <Viewer showLabels={showLabels && !namesHidden} showNames={!namesHidden} ref={viewerRef} />
+        <Viewer showLabels={showLabels && !namesHidden} showNames={!namesHidden} showNoteMarks={showNotes && !playing} ref={viewerRef} />
         <div className="topbar">
           <button
             type="button"
@@ -125,7 +131,7 @@ export default function App() {
             <svg className="topbar-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
               <path d="M12 20.5s-7.5-4.6-7.5-10.4A4.1 4.1 0 0 1 12 7.6a4.1 4.1 0 0 1 7.5 2.5c0 5.8-7.5 10.4-7.5 10.4z" />
             </svg>
-            Lumen
+            Frank
             <svg className="topbar-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M6 9l6 6 6-6" />
             </svg>
@@ -150,6 +156,16 @@ export default function App() {
           </button>
           <button
             type="button"
+            className="toggle"
+            aria-pressed={showNotes}
+            title={showNotes ? 'Hide the note icons on the model' : 'Show the note icons on the model'}
+            onClick={() => setShowNotes((shown) => !shown)}
+          >
+            <span className="toggle-track" aria-hidden="true" />
+            Notes
+          </button>
+          <button
+            type="button"
             className="toggle toggle-plain"
             aria-expanded={popover === 'structures'}
             aria-controls="structures"
@@ -163,14 +179,14 @@ export default function App() {
           </div>
         </div>
         {popover === 'sessions' && <SessionMenu onClose={closePopover} />}
-        {popover === 'structures' && <StructurePanel onClose={closePopover} />}
+        {popover === 'structures' && <StructurePanel notesAllowed={!namesHidden} onClose={closePopover} />}
         <div className="selection-bar">
-          <SelectionChips />
+          <SelectionChips notesAllowed={!namesHidden} />
         </div>
         {!inSession && <PositionReadout />}
         <div className="stage-foot">
           <Progress />
-          <footer className="disclaimer">Lumen is an educational prototype. It does not give medical advice.</footer>
+          <footer className="disclaimer">Frank is an educational prototype. It does not give medical advice.</footer>
         </div>
       </main>
       <SplitHandle

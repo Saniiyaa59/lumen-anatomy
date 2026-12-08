@@ -883,6 +883,31 @@ def test_a_question_opens_an_exploring_session_that_can_turn_into_a_guided_one(s
     assert conversation[0] == "student: how does blood flow in the right coronary artery?" and len(conversation) == 6
 
 
+def test_what_was_selected_when_the_student_asked_goes_to_the_tutor_with_the_request(scripted_sessions):
+    llm = scripted_sessions(submit_plan=[answer()])
+    client.post("/api/sessions", json={"request": "what does this supply?", "selected": [RCA, "spleen"]})
+    task = llm.asked[0][1][0]["content"]
+    # Something the model doesn't have is dropped.
+    assert f"they had selected on the model: Right coronary artery ({RCA})." in task and "spleen" not in task
+
+
+def test_a_selection_sent_with_no_request_is_not_kept(scripted_sessions):
+    llm = scripted_sessions(answer_student=[answer()])
+    opened = client.post("/api/sessions", json={"request": "", "selected": [LAD]}).json()
+    client.post(f"/api/sessions/{opened['session_id']}/chat", json={"text": "what is this?", "selected": [RCA]})
+    assert "When they asked" not in llm.asked[0][1][0]["content"]
+
+
+def test_the_selection_asked_about_is_saved_with_the_session():
+    from app.sessions import _dump_brief, _restore_brief
+
+    saved = _dump_brief(Brief(request="what does this supply?", selected=[RCA]))
+    assert _restore_brief("s1", saved).selected == [RCA]
+    # A session saved before the selection went with the request.
+    del saved["selected"]
+    assert _restore_brief("s1", saved).selected == []
+
+
 def test_exploring_with_no_request_costs_nothing_until_the_student_asks(scripted_sessions):
     llm = scripted_sessions(answer_student=[answer()])
     opened = client.post("/api/sessions", json={"request": ""}).json()

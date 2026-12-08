@@ -32,6 +32,8 @@ export interface Asking {
   /** What has been said so far, oldest first; the last line is the tutor's open question. */
   chat: ChatLine[];
   question: Question;
+  /** Structures the student had selected when they made the request, which went to the tutor with it. Left out when nothing was. */
+  about?: string[];
 }
 
 /** Something said during a session, shown in the thread after the part it was said on. */
@@ -44,6 +46,11 @@ export interface SessionMessage {
   after: number;
   /** Structures the tutor's answer points to; empty for the student. */
   pointTo?: string[];
+  /**
+   * Structures the student had selected when they said it, which went to the tutor with
+   * their words; shown under the message. Left out when nothing was selected.
+   */
+  about?: string[];
 }
 
 export interface PlayerState {

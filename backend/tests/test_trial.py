@@ -9,7 +9,7 @@ import shutil
 import pytest
 
 from app import trial
-from app.animation_guide import EXAMPLE, EXAMPLE_STEPS, GUIDE, MAX_AGENT_CODE_CHARS
+from app.animation_guide import EXAMPLE, EXAMPLE_STEPS, GUIDE, MAX_AGENT_CODE_CHARS, RAW_EXAMPLE, RAW_GUIDE
 from app.region import get_region
 from app.sessions import load_sample
 from app.trial import forbidden_names, named_structures, own_shown, run_trial, try_animation, unshown_steps
@@ -63,6 +63,13 @@ def test_the_example_the_agent_learns_from_works_and_fits_the_guide():
     assert forbidden_names(EXAMPLE) == []
     assert len(EXAMPLE) < MAX_AGENT_CODE_CHARS
     assert EXAMPLE in GUIDE
+
+
+@needs_node
+def test_the_example_in_the_guide_without_kit_works_too():
+    assert try_animation(RAW_EXAMPLE, [6] * EXAMPLE_STEPS, region) == []
+    assert forbidden_names(RAW_EXAMPLE) == []
+    assert RAW_EXAMPLE in RAW_GUIDE
 
 
 @needs_node

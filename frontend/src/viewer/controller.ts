@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { acceleratedRaycast, MeshBVH } from "three-mesh-bvh";
 import modelUrl from "../../../assets/regions/heart/model.glb?url";
 import { centerlines, type Point, type Stretch } from "../centerlines.ts";
+import { middleOf } from "../middles.ts";
 import {
   getStructure,
   region,
@@ -16,6 +17,7 @@ import type { Side } from "../session/format.ts";
 import type { VisibilityStore } from "../visibility/store.ts";
 import { baseColor, HIGHLIGHT_COLOR, RECEDED_COLOR, SELECTED_COLOR, STAGE_FALLBACK } from "./colors.ts";
 import { LabelLayer } from "./labels.ts";
+import { NoteMarkLayer } from "./noteMarks.ts";
 import { NoteLayer, type PlacedNote } from "./notes.ts";
 
 /** Below this opacity a see-through structure gets no name label. */
@@ -221,6 +223,8 @@ export class SceneController {
     null;
   /** Called once per frame before drawing, for animations such as a pulse. */
   onFrame: ((deltaSeconds: number) => void) | null = null;
+  /** Called when the student clicks the note icon floating on a structure; see setNoteMarks. */
+  onNoteMark: ((structureId: string) => void) | null = null;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly controls: OrbitControls;
@@ -232,6 +236,9 @@ export class SceneController {
   private readonly unsubscribeVisibility: () => void;
   private readonly labels: LabelLayer;
   private readonly notes: NoteLayer;
+  private readonly noteMarks: NoteMarkLayer;
+  /** Structures to mark as having a note of the student's; kept so the marks can be made once the model has loaded. */
+  private noted: readonly string[] = [];
 
   private readonly visuals = new Map<string, StructureVisual>();
   private readonly raycaster = new THREE.Raycaster();
@@ -301,6 +308,13 @@ export class SceneController {
     canvas.addEventListener("pointerleave", this.onPointerLeave);
 
     this.notes = new NoteLayer(container, this.camera);
+    this.noteMarks = new NoteMarkLayer({
+      container,
+      camera: this.camera,
+      structureToward: this.structureToward,
+      surfacePoints: (structureId) => surfaceSample(this.visuals.get(structureId)?.meshes ?? []),
+      onClick: (structureId) => this.onNoteMark?.(structureId),
+    });
     this.labels = new LabelLayer({
       container,
       camera: this.camera,
@@ -443,6 +457,15 @@ export class SceneController {
     this.notes.set(placed);
   }
 
+  /**
+   * Float a note icon on each of these structures: the ones the student has written a
+   * note on. Replaces the previous set; an empty list takes the icons away.
+   */
+  setNoteMarks(structureIds: Iterable<string>): void {
+    this.noted = [...structureIds];
+    if (this.model) this.noteMarks.set(this.noted);
+  }
+
   /** Draw these structures' labels at full strength. Replaces the previous set. */
   setLabelled(structureIds: Iterable<string>): void {
     this.labelled = new Set(structureIds);
@@ -511,8 +534,10 @@ export class SceneController {
       mesh.geometry.computeBoundingBox();
       bounds.union(mesh.geometry.boundingBox!);
     }
-    const center = bounds.getCenter(new THREE.Vector3());
-    return { min: bounds.min.toArray(), max: bounds.max.toArray(), center: center.toArray() };
+    const min = bounds.min.toArray();
+    const max = bounds.max.toArray();
+    // Its middle is a point inside it, which the middle of its box often is not (../middles.ts).
+    return { min, max, center: middleOf(structureId, min, max) };
   }
 
   /**
@@ -653,6 +678,7 @@ export class SceneController {
     this.controls.removeEventListener("start", this.endCameraMove);
     this.labels.dispose();
     this.notes.dispose();
+    this.noteMarks.dispose();
     const canvas = this.renderer.domElement;
     canvas.removeEventListener("pointerdown", this.onPointerDown);
     canvas.removeEventListener("pointermove", this.onPointerMove);
@@ -770,6 +796,7 @@ export class SceneController {
     this.scene.add(model);
     this.refreshVisuals();
     this.applyVisibility();
+    this.noteMarks.set(this.noted);
   }
 
   private visualFor(structure: Structure, mesh: THREE.Mesh): StructureVisual {
@@ -1082,6 +1109,7 @@ export class SceneController {
     // After rendering, so the labels use this frame's camera position.
     this.labels.update(deltaSeconds);
     this.notes.update();
+    this.noteMarks.update(deltaSeconds);
   };
 
   private readonly resize = () => {

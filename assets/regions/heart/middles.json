@@ -1,0 +1,212 @@
+{
+  "region": "heart",
+  "source": "backend/app/middles.py, from model.glb and centerlines.json",
+  "units": "metres",
+  "middles": {
+    "unnamed_coronary_sinus": [
+      -0.01665,
+      1.28082,
+      0.05958
+    ],
+    "anterior_interventricular_artery": [
+      0.05528,
+      1.29327,
+      0.06312
+    ],
+    "anterior_papillary_muscle_of_right_ventricle": [
+      0.03125,
+      1.25745,
+      0.06615
+    ],
+    "anterior_semilunar_leaflet_of_pulmonary_valve": [
+      0.03465,
+      1.31217,
+      0.05638
+    ],
+    "aortic_arch": [
+      0.01188,
+      1.3761,
+      -0.00045
+    ],
+    "ascending_aorta": [
+      0.01117,
+      1.33578,
+      0.02427
+    ],
+    "bifurcation_of_pulmonary_trunk": [
+      0.02537,
+      1.3452,
+      0.01359
+    ],
+    "circumflex_artery_of_heart": [
+      0.05714,
+      1.2804,
+      -0.00849
+    ],
+    "coronary_sinus": [
+      0.01921,
+      1.26327,
+      -0.00482
+    ],
+    "great_cardiac_vein": [
+      0.05507,
+      1.30812,
+      0.04686
+    ],
+    "inferior_leaflet_of_right_atrioventricular_valve": [
+      0.00048,
+      1.26784,
+      0.03464
+    ],
+    "inferior_papillary_muscle_of_left_ventricle": [
+      0.06406,
+      1.26664,
+      0.02871
+    ],
+    "inferior_papillary_muscle_of_right_ventricle": [
+      0.02372,
+      1.24806,
+      0.04952
+    ],
+    "inferior_vein_of_left_ventricle": [
+      0.05851,
+      1.27,
+      -0.0078
+    ],
+    "inferior_vein_of_left_ventricle_posterior": [
+      0.05616,
+      1.24398,
+      0.00963
+    ],
+    "inferior_vena_cava_thoracic_part": [
+      -0.01353,
+      1.21687,
+      0.01679
+    ],
+    "left_atrium": [
+      0.01341,
+      1.3068,
+      -0.01008
+    ],
+    "left_coronary_artery": [
+      0.02863,
+      1.32741,
+      0.02276
+    ],
+    "left_coronary_leaflet": [
+      0.01797,
+      1.3158,
+      0.01981
+    ],
+    "left_inferior_pulmonary_vein": [
+      0.04432,
+      1.293,
+      -0.02213
+    ],
+    "left_pulmonary_artery": [
+      0.063,
+      1.31821,
+      -0.03309
+    ],
+    "left_semilunar_leaflet_of_pulmonary_valve": [
+      0.03604,
+      1.31715,
+      0.04289
+    ],
+    "left_superior_pulmonary_vein": [
+      0.04689,
+      1.31763,
+      -0.0082
+    ],
+    "left_ventricle": [
+      0.0424,
+      1.28154,
+      0.02813
+    ],
+    "middle_cardiac_vein": [
+      0.03129,
+      1.24222,
+      0.03554
+    ],
+    "non_coronary_leaflet": [
+      0.0085,
+      1.31457,
+      0.01574
+    ],
+    "posterior_leaflet_of_left_atrioventricular_valve": [
+      0.04064,
+      1.27901,
+      0.00579
+    ],
+    "pulmonary_trunk": [
+      0.02772,
+      1.34063,
+      0.04428
+    ],
+    "right_atrium": [
+      -0.01446,
+      1.29547,
+      0.02913
+    ],
+    "right_coronary_artery": [
+      -0.02101,
+      1.27158,
+      0.05399
+    ],
+    "right_coronary_leaflet": [
+      0.01294,
+      1.31321,
+      0.03496
+    ],
+    "right_inferior_pulmonary_vein": [
+      -0.01343,
+      1.29438,
+      -0.02359
+    ],
+    "right_inferolateral_branch_of_right_coronary_artery": [
+      0.05483,
+      1.24315,
+      0.01027
+    ],
+    "right_pulmonary_artery": [
+      -0.01192,
+      1.33784,
+      -0.00142
+    ],
+    "right_semilunar_leaflet_of_pulmonary_valve": [
+      0.01939,
+      1.32187,
+      0.04853
+    ],
+    "right_superior_pulmonary_vein": [
+      -0.029,
+      1.32255,
+      -0.00603
+    ],
+    "right_ventricle": [
+      0.01973,
+      1.28516,
+      0.04769
+    ],
+    "septal_branches_of_anterior_interventricular_artery": [
+      0.05082,
+      1.28827,
+      0.06191
+    ],
+    "septal_leaflet_of_right_atrioventricular_valve": [
+      0.01196,
+      1.28295,
+      0.03233
+    ],
+    "septal_papillary_muscle_of_right_ventricle": [
+      0.02399,
+      1.29115,
+      0.03927
+    ],
+    "superior_vena_cava": [
+      -0.01633,
+      1.35885,
+      0.01909
+    ]
+  }
+}

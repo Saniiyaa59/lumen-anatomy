@@ -14,6 +14,9 @@ the atlas, nothing is written by hand:
     structures.json   structures, the groups above them, and labelled landmarks
     centerlines.json  the path down the middle of every vessel, with branch points
 
+After an export, run `python -m scripts.middles` from backend/: it writes middles.json,
+a point inside each structure, from the two files above.
+
 `--articles` also writes every description article in the atlas (all regions).
 
 Coordinates in the JSON files use the same frame as the GLB: metres, +Y up

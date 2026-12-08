@@ -8,6 +8,15 @@ Run from backend/ with the venv active:
 
     python -m scripts.try_animation "Watch: blood through the left side of the heart" "Follow blood from the pulmonary veins to the aorta."
 
+`--arm raw` gives the agent the guide without `kit` (app/animation_guide.py), whatever
+ANIMATION_KIT says; `--arm kit` the guide with it. To compare the two over many
+animations, use evaluation/animations.py.
+
+`--arm skills` gives it `lumen` and the skills it has saved from earlier animations
+(app/skills.py), which it may call and add to. Run it twice on related topics to see
+the second reuse what the first saved; what the library held before and after is
+printed, and `python -m scripts.skills log` shows every step.
+
 There is no planning: the part is built as if a plan had asked for it. Every hand-in
 is printed with what the checks and the trial run said, so it can be seen how many
 tries the code took and why. The part is written to a JSON file as a session of one
@@ -41,17 +50,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("title", help="the part's title, as a plan would give it")
     parser.add_argument("intent", help="what the part should teach, as the plan's note to the builder")
     parser.add_argument("--request", help="what the student asked for; the title if not given")
+    parser.add_argument("--arm", choices=["kit", "raw", "skills"], help="teach the agent `kit`, give it `lumen` alone, or `lumen` and its own saved skills; the settings if not given")
     parser.add_argument("--out", type=Path, default=Path("animation_trial.json"), help="where to write the session of one part")
     args = parser.parse_args(argv)
 
     usage = Usage()
     llm = ClaudeLLM()
-    agent = Agent(llm, get_region(), get_articles(), usage)
+    agent = Agent(llm, get_region(), get_articles(), usage, animation_kit=None if args.arm is None else args.arm == "kit", skills=None if args.arm is None else args.arm == "skills")
+    before = [skill.name for skill in agent.skills.active()] if agent.skills else []
     request = args.request or args.title
     item = PlannedPart("p1-animation", args.title, "code_animation", args.intent)
     brief = Brief(request=request, scope=Scope(can_show=[args.title], words_only=[]), plan=[item])
     started = time.time()
-    print(f"Model: {llm.model}, effort: {llm.effort}\nBuilding [code_animation] {args.title} ...")
+    print(f"Model: {llm.model}, effort: {llm.effort}, guide: {'skills' if agent.skills else 'kit' if agent.animation_kit else 'raw'}")
+    if agent.skills:
+        print(f"Skills on file before: {', '.join(before) or 'none'}")
+    print(f"Building [code_animation] {args.title} ...")
 
     part = None
     try:
@@ -69,6 +83,16 @@ def main(argv: list[str] | None = None) -> int:
         f"Tokens in: {usage.input_tokens:,} fresh, {usage.cache_read_tokens:,} read from cache, {usage.cache_write_tokens:,} written to cache. "
         f"Tokens out: {usage.output_tokens:,}. About ${cost(usage):.2f}."
     )
+    if agent.skills:
+        after = [skill.name for skill in agent.skills.active()]
+        used = [skill.name for skill in part.skills] if part else []
+        print(
+            f"\nSkills on file before: {', '.join(before) or 'none'}\n"
+            f"Reused from before:    {', '.join(name for name in used if name in before) or 'none'}\n"
+            f"Added by this one:     {', '.join(name for name in after if name not in before) or 'none'}\n"
+            f"Skills on file now:    {', '.join(after) or 'none'}\n"
+            "Every hand-in, and what failed: python -m scripts.skills log --last 1"
+        )
     if part is None:
         return 1
 

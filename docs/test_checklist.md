@@ -33,6 +33,24 @@ Run through the section for each finished phase before merging.
 - [ ] The thin coronary arteries can be clicked after zooming in
 - [ ] `lumenSelection.getState()` in the console lists `selected` in click order and one `clickLog` entry per selected structure; a click in the 3D view also has `place.point`
 
+## Your notes on a structure
+
+- [ ] A chip's page button opens a note card for that structure with the cursor in it; Save is greyed out until something is typed, and the card then says "Not saved yet"
+- [ ] Save (or Ctrl+Enter) keeps the note, closes the card and fills the chip's button in; Cancel closes the card and leaves the note as it was
+- [ ] Clicking a structure that has a note only selects it: no note card comes up. After a reload the note is still there when its floating icon or its chip's page button is clicked
+- [ ] With two structures selected, each chip opens its own note, one at a time
+- [ ] A note with unsaved text stays on screen when another structure is clicked or the selection is cleared, Esc does not close it, and the other chips' page buttons are greyed out until it is saved or cancelled
+- [ ] With nothing unsaved, Esc in the note closes the card and leaves the selection; removing the structure from the selection closes it too
+- [ ] A saved note's card has Delete at its top right; pressing it asks "Delete this note?", Keep goes back, and Delete removes the note, closes the card and takes the note's marks away
+- [ ] A note that was never saved has no Delete; saving an emptied note removes it too
+- [ ] In the structures panel, a structure with a note has a page mark; clicking the mark selects it and shows the note
+- [ ] A structure with a note has a white page icon with a purple outline floating on it in the 3D view, round with a point at its top left; the point stays on the structure as the view is rotated; saving a first note adds the icon and removing the note takes it away
+- [ ] Clicking the floating icon selects the structure and shows its note, also when the structure was already selected and the card closed
+- [ ] The floating icon is not drawn while its structure is hidden in the structures panel or turned away behind the heart
+- [ ] Switching Notes off in the top bar takes the floating icons off the model; a chip's page button still opens a note. Switching Notes back on brings the icons back
+- [ ] While a session with a plan is open no note icon floats on the model, whatever the Notes switch says; the icons are back once it is closed, and they stay while exploring with no plan
+- [ ] While a case is asking for a place, or a question asks what is highlighted, the chips have no page button and no note is shown
+
 ## Recenter
 
 - [ ] After rotating, zooming and panning (right-drag), "Recenter" (top bar) glides the camera back to the starting front view, centered, at the starting zoom
@@ -104,6 +122,9 @@ Run with the backend started.
 - [ ] "See the summary" fetches the summary; the backend then reports the session as finished
 - [ ] With the backend stopped, starting a session shows "The session couldn't start" with the reason and "Play the built-in sample instead", which plays the same session marked "built-in sample"
 - [ ] Stopping the backend mid-session, then pressing Next, shows the reason and turns the button into "Try again"; the parts already received stay usable
+- [ ] On the start screen and in a session from the backend, with structures selected, the message box says "Asking about:" and their names in click order; with nothing selected the line is not there
+- [ ] A session asked for with structures selected shows "Asked about:" and their names under the request's bubble, also while the tutor asks its question before planning; the selection itself is cleared when the session starts
+- [ ] A message sent with structures selected keeps "Asked about:" and their names under its bubble, also after the selection changes; one sent with nothing selected has nothing under it
 - [ ] Reopening a backend session from History after the backend restarted shows what was already received, and Next carries on from where it was left
 
 ## Sessions built by the agent

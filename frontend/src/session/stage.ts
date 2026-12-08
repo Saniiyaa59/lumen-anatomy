@@ -229,7 +229,7 @@ export class Stage {
       frame: (ids, side) => controller.frame(ids, side),
       setHidden: (ids) => this.visibility.setHidden([...hidden, ...ids]),
     };
-    this.animation = new AnimationRun(part.code, host, layer, (message) => animationStatus.setError(message), part.steps.length, step);
+    this.animation = new AnimationRun(part.code, host, layer, (message) => animationStatus.setError(message), part.steps.length, step, part.skills ?? []);
   }
 
   /** Stop the code animation, which puts the model back as its part opened it. */

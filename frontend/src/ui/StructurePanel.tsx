@@ -1,5 +1,9 @@
 import { useState } from 'react'
 import { displayName, sections } from '../registry.ts'
+import { selectionStore } from '../selection/store.ts'
+import { noteEditor } from '../structureNotes/editor.ts'
+import { NoteIcon } from '../structureNotes/NoteCard.tsx'
+import { useStructureNotes } from '../structureNotes/useStructureNotes.ts'
 import { baseColor } from '../viewer/colors.ts'
 import { visibilityStore } from '../visibility/store.ts'
 import { useVisibility } from '../visibility/useVisibility.ts'
@@ -33,12 +37,18 @@ function EyeButton({ state, target, onToggle }: EyeButtonProps) {
 }
 
 interface StructurePanelProps {
+  /** Whether the student's own notes can be opened from the list; see selection/SelectionChips.tsx. */
+  notesAllowed: boolean
   onClose: () => void
 }
 
-/** Lists every structure under its atlas group, with an eye button to hide or show each one or a whole group. */
-export default function StructurePanel({ onClose }: StructurePanelProps) {
+/**
+ * Lists every structure under its atlas group, with an eye button to hide or show each one or a whole group.
+ * A structure the student has written a note on is marked; the mark selects it and brings the note up.
+ */
+export default function StructurePanel({ notesAllowed, onClose }: StructurePanelProps) {
   const { hidden } = useVisibility()
+  const notes = useStructureNotes()
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
 
   const toggleExpanded = (groupId: string) => {
@@ -90,6 +100,20 @@ export default function StructurePanel({ onClose }: StructurePanelProps) {
                         <span className="panel-name" title={name}>
                           {name}
                         </span>
+                        {notesAllowed && notes[structure.id] && (
+                          <button
+                            type="button"
+                            className="eye"
+                            aria-label={`Show your note on ${name}`}
+                            title="Show your note"
+                            onClick={() => {
+                              selectionStore.set([structure.id])
+                              noteEditor.show(structure.id, false)
+                            }}
+                          >
+                            <NoteIcon />
+                          </button>
+                        )}
                         <EyeButton state={isHidden ? 'hidden' : 'shown'} target={name} onToggle={() => visibilityStore.toggle(structure.id)} />
                       </li>
                     )

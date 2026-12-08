@@ -226,12 +226,23 @@ export interface AnimationStep {
  * which says what the code is given and what it must return. `view` and `hide` are how
  * the part opens; the code takes it from there. The student walks through `steps`: the
  * code is told which one is showing and each has its own statements. The part's own
- * `statements` are an introduction and may be empty.
+ * `statements` are an introduction and may be empty. `skills` is the code of the saved
+ * skills the code calls as `skills.<name>` (session/skills.ts); it may be left out.
  */
+/** A saved skill as a part carries it: its name and its code, one JavaScript function expression (session/skills.ts). */
+export interface SkillSource {
+  name: string;
+  code: string;
+}
+
+/** What a skill may be called: a JavaScript name. */
+export const SKILL_NAME = /^[A-Za-z_$][\w$]*$/;
+
 export interface CodeAnimation extends PartBase {
   kind: "code_animation";
   code: string;
   steps: AnimationStep[];
+  skills?: SkillSource[];
 }
 
 export type Part = Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice | Scene | CodeAnimation;
@@ -568,6 +579,18 @@ class Check {
         const code = this.text(fields, "code", path);
         if (code !== null && code.length > MAX_CODE_CHARS) this.fail(`${path}.code`, `is ${code.length} characters long; the most allowed is ${MAX_CODE_CHARS}`);
         this.animationSteps(fields, path);
+        // Left out by a part that calls none, and by every part saved before there were skills.
+        if (fields.skills !== undefined) {
+          this.list(fields, "skills", path).forEach((skill, i) => {
+            const skillPath = `${path}.skills[${i}]`;
+            const skillFields = this.object(skill, skillPath);
+            if (!skillFields) return;
+            const name = this.text(skillFields, "name", skillPath);
+            if (name !== null && !SKILL_NAME.test(name)) this.fail(`${skillPath}.name`, "is not a name a skill can have");
+            const skillCode = this.text(skillFields, "code", skillPath);
+            if (skillCode !== null && skillCode.length > MAX_CODE_CHARS) this.fail(`${skillPath}.code`, `is ${skillCode.length} characters long; the most allowed is ${MAX_CODE_CHARS}`);
+          });
+        }
         break;
       }
       default:

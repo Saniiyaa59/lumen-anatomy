@@ -6,7 +6,9 @@ import { canRecord, startRecording, transcribe, type Recording } from "../voice/
 import { activeEngine, availableVoices, canSpeak, loadKokoroVoices, MAX_RATE, MIN_RATE, speak, stopSpeaking, useVoice, voiceStore } from "../voice/speak.ts";
 import { readCurrent, useReadAloud } from "../voice/useReadAloud.ts";
 import { getLearnerMemory, getTutorSource, type Working } from "../api.ts";
+import { displayName } from "../registry.ts";
 import { selectionStore } from "../selection/store.ts";
+import { useSelection } from "../selection/useSelection.ts";
 import { askOptions, atlasTitle, parseSession, type ClickCase, type CodeAnimation, type DamageSlider, type MultipleChoice, type Part, type Scene, type Source, type Statement } from "../session/format.ts";
 import { inTarget } from "../session/grade.ts";
 import { lastTime, type LastTime } from "../session/lastTime.ts";
@@ -39,8 +41,10 @@ function selectIfNothing(pointTo: string[]): void {
 
 /** Ask the backend for a session on what the student typed, with their notes if they attached any, run the way they picked last. Empty: just explore. */
 function startSession(request: string, notes: File | null): void {
+  // What is selected goes to the tutor with the request, so "this" can be understood; then the session has the model to itself.
+  const { selected } = selectionStore.getState();
   selectionStore.clear();
-  void liveSessions.start(request, notes, loadOptions()).then(selectIfNothing);
+  void liveSessions.start(request, notes, loadOptions(), selected).then(selectIfNothing);
 }
 
 /** A small picture for each mode on its card. */
@@ -563,6 +567,18 @@ function SummaryCard({ state }: { state: PlayerState }) {
   );
 }
 
+/** The names of these structures, in order, as one line. */
+const namesOf = (structureIds: readonly string[]) => structureIds.map(displayName).join(", ");
+
+/** The names of these structures, in order, each in a light pill. */
+function AboutPills({ structureIds }: { structureIds: readonly string[] }) {
+  return structureIds.map((id) => (
+    <span className="about-pill" key={id}>
+      {displayName(id)}
+    </span>
+  ));
+}
+
 /**
  * Send what the student typed mid-session, with what they have selected. What the answer
  * points to is selected only if they had nothing selected; otherwise their selection stays
@@ -774,8 +790,21 @@ function VoiceToggle({ container }: { container: RefObject<HTMLElement | null> }
  * message mid-session), and takes no file. `inSession` without `onReply` means a
  * session that can't be talked to, such as the built-in sample.
  */
-function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: boolean; onReply?: (text: string) => void }) {
+function Composer({
+  inSession,
+  busy,
+  onReply,
+  sendsSelection = false,
+}: {
+  inSession: boolean;
+  busy: boolean;
+  onReply?: (text: string) => void;
+  /** Whether what is selected on the model goes to the tutor with the message; then the box says what that is. */
+  sendsSelection?: boolean;
+}) {
   const [text, setText] = useState("");
+  const { selected } = useSelection();
+  const about = sendsSelection ? selected : [];
   const [notes, setNotes] = useState<File | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -832,6 +861,12 @@ function Composer({ inSession, busy, onReply }: { inSession: boolean; busy: bool
           <button type="button" aria-label={`Remove ${notes.name}`} title="Remove" onClick={() => setNotes(null)}>
             ×
           </button>
+        </p>
+      )}
+      {about.length > 0 && (
+        <p className="composer-about" title={`The tutor is told what you have selected: ${namesOf(about)}`}>
+          <span className="about-label">Asking about:</span>
+          <AboutPills structureIds={about} />
         </p>
       )}
       {voice.state === "recording" && (
@@ -990,9 +1025,23 @@ function StartScreen({ state }: { state: PlayerState }) {
   );
 }
 
+/** The student's words as a bubble, with what they had selected under it when that went to the tutor too. */
+function Said({ text, about }: { text: string; about?: readonly string[] }) {
+  if (!about || about.length === 0) return <p className="thread-bubble">{text}</p>;
+  return (
+    <div className="thread-said">
+      <p className="thread-bubble">{text}</p>
+      <p className="thread-about">
+        <span className="about-label">Asked about:</span>
+        <AboutPills structureIds={about} />
+      </p>
+    </div>
+  );
+}
+
 /** Something said mid-session: the student's words as a bubble, the tutor's answer as a card with its sources. */
 function MessageView({ message, speakId }: { message: SessionMessage; speakId?: string }) {
-  if (message.from === "student") return <p className="thread-bubble">{message.text}</p>;
+  if (message.from === "student") return <Said text={message.text} about={message.about} />;
   return (
     <article className="thread-card thread-card-open" data-speak={speakId}>
       <p className="thread-kind">Tutor</p>
@@ -1066,7 +1115,7 @@ function Conversation({ asking, state }: { asking: Asking; state: PlayerState })
         <VoiceToggle container={scroll} />
       </header>
       <div className="thread-scroll" ref={scroll}>
-        <p className="thread-bubble">{asking.request}</p>
+        <Said text={asking.request} about={asking.about} />
         {asking.chat.map((line, index) =>
           line.from === "student" ? (
             <p className="thread-bubble" key={index}>
@@ -1183,7 +1232,7 @@ export default function SessionThread() {
         <div className="thread-scroll">
           <StartScreen state={state} />
         </div>
-        <Composer inSession={false} busy={state.pending} />
+        <Composer inSession={false} busy={state.pending} sendsSelection />
       </aside>
     );
   }
@@ -1315,7 +1364,7 @@ export default function SessionThread() {
           )}
         </nav>
       )}
-      <Composer inSession busy={state.pending} onReply={state.live ? sendChat : undefined} />
+      <Composer inSession busy={state.pending} onReply={state.live ? sendChat : undefined} sendsSelection={state.live} />
     </aside>
   );
 }

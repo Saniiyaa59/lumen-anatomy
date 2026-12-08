@@ -28,7 +28,8 @@ def node_retrial() -> Retrial:
     region = get_region()
 
     def retrial(part: dict[str, Any]) -> dict[str, Any] | None:
-        result = run_trial(part["code"], [step["seconds"] for step in part["steps"]], region)
+        # An animation built with skills carries the code of those it calls (app/skills.py), and cannot run without it.
+        result = run_trial(part["code"], [step["seconds"] for step in part["steps"]], region, part.get("skills") or ())
         if result is None:
             return None
         notes = [[statement["text"] for statement in step["statements"]] for step in part["steps"]]

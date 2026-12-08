@@ -1,0 +1,131 @@
+{
+  "about": "What evaluation/animations.py asks the agent to animate, to compare the guide that teaches `kit` with the guide that gives `lumen` alone. Each is one code_animation part, built as if a plan had asked for it: `title` is the plan's title and `intent` its note to the builder. `tests` says why the topic is here.",
+  "topics": [
+    {
+      "id": "left-heart",
+      "title": "Watch: blood through the left side of the heart",
+      "intent": "Follow oxygen-rich blood from the pulmonary veins through the left atrium and left ventricle into the aorta.",
+      "tests": "Close to the guide's own example: a control, where both guides should do well."
+    },
+    {
+      "id": "right-heart",
+      "title": "Watch: blood through the right side of the heart",
+      "intent": "Follow oxygen-poor blood from the superior and inferior venae cavae through the right atrium and right ventricle into the pulmonary trunk.",
+      "tests": "Two veins joining at a chamber, then out through another vessel: a route with more than one way in."
+    },
+    {
+      "id": "coronary-split",
+      "title": "Watch: the left coronary artery dividing",
+      "intent": "Follow blood from the aorta into the left coronary artery and on as it divides into the anterior interventricular (LAD) and circumflex arteries.",
+      "tests": "Blood dividing into two branches: a route has one path, so this needs two or a stream of its own."
+    },
+    {
+      "id": "coronary-sinus",
+      "title": "Watch: blood draining from the heart wall",
+      "intent": "Follow blood from the great cardiac vein along the coronary sinus into the right atrium.",
+      "tests": "Small veins, so a stream must stay narrow; and veins whose centre lines may be stored either way."
+    },
+    {
+      "id": "lad-blockage",
+      "title": "Watch: what a blockage in the LAD stops",
+      "intent": "Show blood flowing down the anterior interventricular artery, then a blockage partway along, with flow stopping beyond it while the circumflex keeps flowing.",
+      "tests": "Flow that changes from step to step and stops partway: more than a stream along a route."
+    },
+    {
+      "id": "valves-beat",
+      "title": "Watch: the valves through one heartbeat",
+      "intent": "Show which valves open and close as the ventricles squeeze and relax: the atrioventricular valves, then the aortic and pulmonary valves.",
+      "tests": "Mostly not flow along vessels, where the helpers fit least: checks that kit does not make this worse."
+    }
+  ],
+  "about_training": "What the `skills` arm builds first, in this order, starting with no skills and keeping what it saves (app/skills.py). None is one of the topics above, which it is then tested on; but each kind of move the topics above need is practised here on other structures, so the test is of a move carried to a new route, not of something never met. A skill may not name a structure inside it, so a route cannot be carried over, only the move. `tests` says which move the topic practises.",
+  "training": [
+    {
+      "id": "veins-to-left-atrium",
+      "title": "Watch: blood coming back from the lungs",
+      "intent": "Show oxygen-rich blood arriving through the four pulmonary veins and filling the left atrium.",
+      "tests": "Several vessels flowing into one chamber: the plainest flow, to begin with."
+    },
+    {
+      "id": "right-coronary",
+      "title": "Watch: blood down the right coronary artery",
+      "intent": "Follow blood from the ascending aorta into the right coronary artery and on into its right inferolateral branch.",
+      "tests": "Flow along one thin artery: a stream that must stay narrow."
+    },
+    {
+      "id": "chambers-beat",
+      "title": "Watch: the chambers through one heartbeat",
+      "intent": "Show the two atria squeezing first, then the two ventricles, then all four relaxing.",
+      "tests": "Movement that is not flow: chambers squeezing in turn."
+    },
+    {
+      "id": "to-the-lungs",
+      "title": "Watch: blood leaving for the lungs",
+      "intent": "Follow oxygen-poor blood from the right ventricle up the pulmonary trunk to where it divides into the left and right pulmonary arteries.",
+      "tests": "Flow that divides into two branches."
+    },
+    {
+      "id": "back-wall-veins",
+      "title": "Watch: blood draining from the back of the heart",
+      "intent": "Follow blood up the middle cardiac vein and the inferior vein of the left ventricle to where they join the coronary sinus.",
+      "tests": "Small veins joining: centre lines that may be stored either way round."
+    },
+    {
+      "id": "coronary-origins",
+      "title": "Watch: where the coronary arteries begin",
+      "intent": "Show blood in the ascending aorta, with some of it turning off into the right coronary artery and some into the left coronary artery.",
+      "tests": "Two thin branches leaving one wide vessel: wide and narrow streams together."
+    },
+    {
+      "id": "pulmonary-clot",
+      "title": "Watch: what a clot in the left pulmonary artery stops",
+      "intent": "Show blood flowing up the pulmonary trunk into both pulmonary arteries, then a clot partway along the left one, with flow stopping beyond it while the right one keeps flowing.",
+      "tests": "Flow that changes from step to step and stops partway."
+    },
+    {
+      "id": "beat-to-the-lungs",
+      "title": "Watch: one heartbeat sending blood to the lungs",
+      "intent": "Show the right ventricle squeezing and blood moving out along the pulmonary trunk into both pulmonary arteries as it does, then the ventricle relaxing and refilling from the right atrium.",
+      "tests": "Squeezing and flow timed together: calling several saved skills in one animation."
+    }
+  ],
+  "about_held_back": "Topics built for the first time on 2026-12-08, after the record of the trial (app/trace.py) and the critic's instructions (app/critic.py) had been written and corrected against the animations of the topics above. Nothing was changed for them: they are there to see whether the critic holds up on animations it was not developed on (`--held-back`). Each has something the earlier animations got wrong or the record found hard.",
+  "held_back": [
+    {
+      "id": "whole-circuit",
+      "title": "Watch: both sides of the heart at once",
+      "intent": "Show oxygen-poor blood passing through the right atrium and right ventricle to the pulmonary trunk while, at the same time, oxygen-rich blood passes through the left atrium and left ventricle to the aorta.",
+      "tests": "Two kinds of blood at once: each side must keep its own colour and its own way."
+    },
+    {
+      "id": "rca-blockage",
+      "title": "Watch: what a blockage in the right coronary artery stops",
+      "intent": "Show blood flowing from the aorta down the right coronary artery, then a blockage partway along it, with flow stopping beyond the blockage.",
+      "tests": "Flow that stops partway, on a vessel no earlier blockage was on: the record does not say when in a step dots are drawn."
+    },
+    {
+      "id": "artery-beside-vein",
+      "title": "Watch: an artery and a vein side by side",
+      "intent": "Show blood running down the anterior interventricular artery (LAD) toward the apex and blood coming back up the great cardiac vein beside it, in opposite directions.",
+      "tests": "Two thin vessels lying against each other with blood going opposite ways, in two colours."
+    },
+    {
+      "id": "tricuspid-muscles",
+      "title": "Watch: what holds the tricuspid valve shut",
+      "intent": "Show the right ventricle squeezing while its papillary muscles hold the leaflets of the tricuspid valve, so that blood does not go back into the right atrium.",
+      "tests": "Mostly not flow, and built on leaflets and papillary muscles, whose middles are not the middles of their boxes."
+    },
+    {
+      "id": "septal-branches",
+      "title": "Watch: blood reaching the wall between the ventricles",
+      "intent": "Follow blood from the anterior interventricular artery (LAD) into its septal branches.",
+      "tests": "One stream dividing into many thin branches."
+    },
+    {
+      "id": "aortic-valve-shuts",
+      "title": "Watch: the aortic valve opening and shutting",
+      "intent": "Show blood leaving the left ventricle through the open aortic valve into the ascending aorta, then the valve shutting as the ventricle relaxes, with the blood staying in the aorta.",
+      "tests": "A step where flow through a valve must stop: where the earlier animations showed blood crossing a valve called shut."
+    }
+  ]
+}
