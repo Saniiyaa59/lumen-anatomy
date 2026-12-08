@@ -40,6 +40,7 @@ out: the skills arm begins the test with no skills, as a tutor new to the job wo
     python -m evaluation.animations --arms kit raw skills --repeats 2 --allow-spend
     python -m evaluation.animations --train-only --allow-spend                  # the training alone
     python -m evaluation.animations --arms raw skills --library data/eval_runs/animations-<when>/library --allow-spend   # no training: an earlier run's library
+    python -m evaluation.animations --held-back --arms raw --repeats 1 --allow-spend   # the topics kept back for testing the critic (evaluation/critic.py)
 
 Each run writes data/eval_runs/animations-<when>/: `meta.json` (model, effort, commit,
 what was asked), `builds.jsonl` (one line per build, written as it finishes, so a run
@@ -143,7 +144,7 @@ class Recorded:
 
 
 def load_topics(chosen: list[str] | None = None, key: str = "topics") -> list[dict[str, str]]:
-    """The topics every arm is tested on, or with `key="training"` those the skills arm builds first."""
+    """The topics every arm is tested on; with `key="training"` those the skills arm builds first, with `key="held_back"` those kept for a later test."""
     topics = json.loads(TOPICS_FILE.read_text(encoding="utf-8"))[key]
     if chosen:
         unknown = sorted(set(chosen) - {topic["id"] for topic in topics})
@@ -484,7 +485,8 @@ def default_maker() -> AgentMaker:
     llm, region, articles = ClaudeLLM(), get_region(), get_articles()
     # Skills off for the two guides whatever .env says: with ANIMATION_SKILLS=true they would otherwise be given skills in place of their guide.
     # The skills arm hands in the library its build is to use, never the one in the settings.
-    return lambda kit, usage, skills=False: Agent(llm, region, articles, usage, animation_kit=kit, skills=skills)
+    # The critic off too, whatever .env says: this measures what the agent builds by itself, and evaluation/critic.py reads it afterwards.
+    return lambda kit, usage, skills=False: Agent(llm, region, articles, usage, animation_kit=kit, skills=skills, critic=False)
 
 
 def default_retrial() -> Retrial:
@@ -496,6 +498,7 @@ def default_retrial() -> Retrial:
 def main(argv: list[str] | None = None, make_agent: AgentMaker | None = None, retrial: Retrial | None = None, runs_dir: Path = RUNS_DIR) -> int:
     parser = argparse.ArgumentParser(description="Compare the animation guide that teaches `kit` with the one that gives `lumen` alone, and with skills the agent saved. Spends API credit.")
     parser.add_argument("--topics", nargs="+", help="topic ids from animation_topics.json; every topic if not given")
+    parser.add_argument("--held-back", action="store_true", help="build the `held_back` topics of animation_topics.json in place of the usual ones: topics the critic was not developed on")
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(DEFAULT_ARMS), help="kit and raw if not given; skills is trained first, unless --library is given")
     parser.add_argument("--repeats", type=int, default=3, help="how many times each topic is built in each arm")
     parser.add_argument("--pilot", action="store_true", help=f"a small first run: {PILOT_TOPIC}, {PILOT_REPEATS} repeats, each arm; the skills arm trains on {PILOT_TRAINING} topics only")
@@ -524,7 +527,7 @@ def main(argv: list[str] | None = None, make_agent: AgentMaker | None = None, re
     if args.library and not (args.library / "library.json").is_file():
         raise SystemExit(f"There is no library.json in {args.library}")
     arms = [] if args.train_only else args.arms
-    topics = load_topics([PILOT_TOPIC] if args.pilot else args.topics)
+    topics = load_topics([PILOT_TOPIC] if args.pilot else args.topics, key="held_back" if args.held_back and not args.pilot else "topics")
     repeats = PILOT_REPEATS if args.pilot else args.repeats
     todo = jobs(topics, arms, repeats, turn_about=args.grow)
     training: list[dict[str, str]] = []
@@ -549,6 +552,7 @@ def main(argv: list[str] | None = None, make_agent: AgentMaker | None = None, re
         "effort": getattr(probe.llm, "effort", "?"),
         "commit": commit(),
         "topics": [topic["id"] for topic in topics],
+        "held_back": bool(args.held_back and not args.pilot),
         "arms": arms,
         "repeats": repeats,
     }

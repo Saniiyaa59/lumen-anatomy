@@ -11,7 +11,7 @@ Changes: heart structures selected, modifiers applied, vessel curves converted t
 
 To check before submission: Z-Anatomy notes that a few of its models carry other licenses; confirm in its repository's credits that none of the heart parts do.
 
-`assets/regions/heart/model.glb`, `structures.json` and `centerlines.json` are extracts of the same atlas under the same terms. Changes: heart structures selected, modifiers applied, vessel curves converted to meshes and to sampled centre lines, objects renamed, exported as glTF and JSON.
+`assets/regions/heart/model.glb`, `structures.json` and `centerlines.json` are extracts of the same atlas under the same terms, and `middles.json` is points worked out from them. Changes: heart structures selected, modifiers applied, vessel curves converted to meshes and to sampled centre lines, objects renamed, exported as glTF and JSON.
 
 ## Text
 

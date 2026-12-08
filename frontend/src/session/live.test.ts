@@ -76,7 +76,7 @@ describe("LiveSessions", () => {
     const { api, player, live } = fakeBackend();
     await live.start("Prepare me on coronary dominance", null, { mode: "quiz", length: "short" });
     const state = player.getState();
-    expect(api.startSession).toHaveBeenCalledWith("Prepare me on coronary dominance", null, expect.any(String), { mode: "quiz", length: "short" });
+    expect(api.startSession).toHaveBeenCalledWith("Prepare me on coronary dominance", null, expect.any(String), { mode: "quiz", length: "short" }, []);
     expect(state).toMatchObject({ live: true, pending: false, error: null, index: 0 });
     expect(state.session?.request).toBe("Prepare me on coronary dominance");
     expect(state.session?.plan).toHaveLength(TOTAL);
@@ -325,6 +325,32 @@ describe("a tutor that asks before it plans", () => {
   });
 });
 
+describe("asking with something selected", () => {
+  it("sends what is selected with the request, and keeps it with the request to show under it", async () => {
+    const { api, player, live } = fakeBackend();
+    await live.start("What does this supply?", null, undefined, [LAD]);
+    expect(api.startSession).toHaveBeenCalledWith("What does this supply?", null, expect.any(String), undefined, [LAD]);
+    expect(player.getState().messages).toEqual([{ from: "student", text: "What does this supply?", statements: [], after: -1, about: [LAD] }]);
+  });
+
+  it("leaves the selection out when nothing is asked", async () => {
+    const { api, player, live } = fakeBackend();
+    await live.start("", null, undefined, [LAD]);
+    expect(api.startSession).toHaveBeenCalledWith("", null, expect.any(String), undefined, []);
+    expect(player.getState().messages).toEqual([]);
+  });
+
+  it("keeps it through the tutor's question, to the session that follows", async () => {
+    const question = { format: "lumen.session/0.1", session_id: "s1", region: "heart", request: "What does this supply?", question: { text: "How much time do you have?", options: [] } };
+    const { player, live } = fakeBackend({ startSession: vi.fn(async () => structuredClone(question)) });
+    await live.start("What does this supply?", null, undefined, [LAD]);
+    expect(player.getState().asking?.about).toEqual([LAD]);
+    await live.reply("Ten minutes");
+    // The request's words come back from the backend; what it was about is the browser's to keep.
+    expect(player.getState().messages[0]).toMatchObject({ from: "student", after: -1, about: [LAD] });
+  });
+});
+
 describe("talking to the tutor mid-session", () => {
   it("sends the message with the selection and the part on screen, and shows the answer after that part", async () => {
     const { api, player, live } = fakeBackend();
@@ -334,10 +360,23 @@ describe("talking to the tutor mid-session", () => {
     expect(api.chat).toHaveBeenCalledWith("s1", { text: "where does this run?", selected: [LAD], part_id: sample.parts[0].id });
     expect(pointTo).toEqual([LAD]);
     expect(player.getState().messages).toEqual([
-      { from: "student", text: "where does this run?", statements: [], after: 0 },
+      { from: "student", text: "where does this run?", statements: [], after: 0, about: [LAD] },
       { from: "tutor", text: "", statements: [sample.parts[0].statements[0]], after: 0, pointTo: [LAD] },
     ]);
     expect(player.getState()).toMatchObject({ pending: false, error: null });
+  });
+
+  it("keeps what was selected with the student's message, and nothing when nothing was", async () => {
+    const { player, live } = fakeBackend();
+    await live.start("Prepare me", null);
+    const selected = [LAD];
+    await live.chat("where does this run?", selected);
+    await live.chat("and in general?", []);
+    const [first, , second] = player.getState().messages;
+    expect(first.about).toEqual([LAD]);
+    // A copy: the selection changing later must not change what the message says it was about.
+    expect(first.about).not.toBe(selected);
+    expect(second).toEqual({ from: "student", text: "and in general?", statements: [], after: 0 });
   });
 
   it("takes on a changed plan", async () => {

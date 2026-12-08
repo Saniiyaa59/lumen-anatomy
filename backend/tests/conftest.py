@@ -26,8 +26,11 @@ def never_call_claude(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_skills_of_the_developers(monkeypatch, tmp_path):
-    """Whatever .env says: skills are off unless a test turns them on, and none is read from or saved to the developer's data/skills."""
+    """Whatever .env says: skills and the critic are off unless a test turns them on, and no skill is read from or saved to the developer's data/skills."""
     monkeypatch.setattr(skills.settings, "animation_skills", False)
+    monkeypatch.setattr(skills.settings, "animation_critic", False)
+    monkeypatch.setattr(skills.settings, "critic_model", "")
+    monkeypatch.setattr(skills.settings, "critic_send_backs", 1)
     monkeypatch.setattr(skills.settings, "skills_dir", tmp_path / "skills")
     skills.get_library.cache_clear()
     yield

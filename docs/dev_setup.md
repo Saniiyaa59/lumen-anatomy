@@ -106,7 +106,23 @@ Without `--grow` every test build has its own copy of the trained library, so th
 
 The run's folder holds `library/` (the trained skills and the log of the training; `python -m scripts.skills --dir <folder>/library log` reads it), `copies/` (the library and log of each test build) and a session for every finished animation, training ones included, which `scripts.serve_session` plays. Every run of this evaluation also writes `claude.jsonl`: each request to Claude and its reply, whole (instructions, conversation, tools, reasoning, tool calls, tokens used), one line each with the topic, arm and repeat it was for. It is a record to read, not a cache to answer from: a repeat answered from the first build's replies would not be a second build.
 
-The tests never call Claude: they replay scripted replies (`backend/tests/test_agent.py`, `backend/tests/test_skills.py`), and they never read or write `data/skills/`.
+### The critic
+
+The trial finds code that stops. It cannot find code that runs and shows the wrong thing: blood going the wrong way, the oxygen-poor colour on the left side, dots inside a chamber that was left solid. With `ANIMATION_CRITIC=true` in `.env`, an animation that passed every other check is read once more before it is accepted (`backend/app/critic.py`). The trial is run again and asked for a trace: what each step tinted, hid, labelled and framed, and where a sample of its dots was every tenth of a second. `backend/app/trace.py` writes that out as sentences beside each step's notes (which structure the dots were in, which way they crossed from one to the next, how many of them can be seen from where the camera stands). That record, and neither the code nor the conversation that wrote it, goes to Claude in a request of its own, which answers with a verdict: passed, or what is wrong, each with the line of the record that shows it. Anything it says without such a line is dropped by comparing text.
+
+A wrong animation goes back to the agent with the critic's reasons, once (`CRITIC_SEND_BACKS`), and never on the last hand-in a part has. If it is still wrong it is shown as it is, as every animation was before there was a critic, and that is written down. With skills on, a new skill is saved only from an animation the critic passed, and a new skill the critic finds does the job of one already on file is not saved. Nobody is asked anything. A critic that cannot judge (no Node, Claude unreachable) lets the part through. The backend's terminal shows each reading on a line starting `critic |`, and `python -m scripts.skills log` shows them among the skills' events. `CRITIC_MODEL` makes the critic another model than the agent.
+
+To see a record without spending anything, and to test the critic on animations an earlier evaluation built and on copies of them broken on purpose (`backend/evaluation/critic.py`):
+
+```bash
+python -m evaluation.critic ../data/eval_runs/animations-<when>                 # free: writes every record, breaks copies, says what reading them would cost
+python -m evaluation.critic --cases ../data/eval_runs/critic-<when> --allow-spend   # the critic reads them: about 7 cents each
+python -m evaluation.critic --cases ../data/eval_runs/critic-<when> --model <id> --allow-spend   # the same records, read by another model
+```
+
+The run's folder holds `records/` (each record as the critic is given it), `broken/` (each broken copy as a session `scripts.serve_session` plays), `readings-<model>.jsonl`, `claude.jsonl` and `report.md`. What the critic cannot do is see: it reads measurements, so it cannot say whether an animation is clear or good to look at, and where two structures lie against each other the record may put a dot in the wrong one.
+
+The tests never call Claude: they replay scripted replies (`backend/tests/test_agent.py`, `backend/tests/test_skills.py`, `backend/tests/test_critic.py`), and they never read or write `data/skills/`.
 
 When the agent writes an animation, the backend tries its code out before the student gets it, by running `node frontend/scripts/try-animation.mjs`. So the backend's machine needs Node and `npm install` in `frontend/`, even if someone else runs the frontend. Without them the backend still works: it logs a warning, skips the trial, and the tests in `backend/tests/test_trial.py` are skipped.
 

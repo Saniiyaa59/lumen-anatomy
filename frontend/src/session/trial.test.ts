@@ -95,4 +95,103 @@ describe("trying an animation out", () => {
     // Code that fails reports no steps.
     expect(runTrial({ code: "return () => { throw new Error('boom'); };", steps: 2, seconds: [3, 3], bounds }).steps).toEqual([]);
   });
+
+  it("writes down nothing more unless a trace is asked for", () => {
+    const plain = runTrial({ code: SOUND, steps: 3, seconds: [3, 3, 3], bounds });
+    expect(plain.trace).toBeUndefined();
+    expect(plain.colors).toBeUndefined();
+  });
+
+  it("traces what each step did: colours, what is see-through, what beats, where the dots went, and what else was drawn", () => {
+    const code = `
+      lumen.opacity(lumen.structures, 0.2);
+      lumen.opacity("aortic_arch", 0);
+      const blood = lumen.dots(48, { color: lumen.colors.oxygenPoor, size: 0.002 });
+      const still = lumen.dots(2);
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.02, 0.03), new THREE.MeshBasicMaterial({ color: 0x808080 }));
+      tube.position.set(0.5, 1, 0);
+      lumen.group.add(tube);
+      const unseen = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+      unseen.visible = false;
+      lumen.group.add(unseen);
+      return {
+        enter(step) {
+          tube.visible = step === 1;
+          lumen.tint("right_atrium", step === 0 ? lumen.colors.oxygenPoor : null);
+          lumen.label("right_ventricle");
+          lumen.note("valve", [0, 1.2, 0]);
+          lumen.camera(["right_atrium", "right_ventricle"], step === 0 ? "anterior" : null);
+        },
+        update(t) {
+          if (lumen.step === 1) return;
+          lumen.scale("right_ventricle", 1 - 0.1 * Math.abs(Math.sin(Math.PI * lumen.stepTime)));
+          // Each dot moves one metre a second along x, and starts again after two.
+          for (let i = 0; i < blood.count; i++) blood.place(i, [(lumen.stepTime + i / blood.count) % 2, 1.2, 0]);
+        },
+      };`;
+    const { problems, trace, colors, steps } = runTrial({ code, steps: 2, seconds: [3, 3], bounds, trace: true });
+    // The dots are far from the row of boxes, which the trial says, and the trace is written all the same.
+    expect(problems).toHaveLength(1);
+    expect(steps).toHaveLength(2);
+    expect(colors).toMatchObject({ oxygenPoor: "#6f8cff", oxygenRich: "#ff5a64" });
+    const [first, second] = trace!;
+
+    expect(first.played).toBe(3);
+    expect(first.tints).toEqual({ right_atrium: "#6f8cff" });
+    expect(first.seeThrough.right_atrium).toBe(0.2);
+    expect(first.seeThrough.aortic_arch).toBeUndefined();
+    expect(first.hidden).toEqual(["aortic_arch"]);
+    expect(first.labelled).toEqual(["right_ventricle"]);
+    expect(first.notes).toEqual([{ text: "valve", point: [0, 1.2, 0] }]);
+    expect([first.framed, first.side]).toEqual([["right_atrium", "right_ventricle"], "anterior"]);
+    // One squeeze a second for three seconds: the size turns round at each end of it.
+    expect(first.scales.right_ventricle.min).toBeCloseTo(0.9, 2);
+    expect(first.scales.right_ventricle.max).toBeCloseTo(1, 2);
+    expect(first.scales.right_ventricle.turns).toBeGreaterThanOrEqual(4);
+    expect(first.drawings).toEqual([]);
+
+    // Only the dots that were drawn are traced: the two that were never placed are left out.
+    expect(first.dots).toHaveLength(1);
+    const [blood] = first.dots;
+    expect([blood.count, blood.drawn, blood.color, blood.radius]).toEqual([48, 48, "#6f8cff", 0.002]);
+    expect(blood.times.length).toBeGreaterThanOrEqual(28);
+    expect(blood.times[1] - blood.times[0]).toBeCloseTo(0.1, 2);
+    expect(blood.tracks).toHaveLength(12);
+    expect(blood.tracks.every((track) => track.length === blood.times.length)).toBe(true);
+    expect(blood.trackColors).toEqual(Array(12).fill("#6f8cff"));
+    // Four dots are followed from the first look, and four more from each of the next two.
+    expect(blood.tracks.map((followed) => followed.findIndex((point) => point !== null))).toEqual([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2]);
+    // A dot is 0.1 m further along x a tenth of a second later, until it starts again.
+    const track = blood.tracks[0] as Point[];
+    expect(track[1][0] - track[0][0]).toBeCloseTo(0.1, 2);
+    expect(track.every((point) => point[1] === 1.2)).toBe(true);
+
+    // The second step: nothing tinted, the viewer chooses the side, the tube shows, and no dot is drawn.
+    expect(second.tints).toEqual({});
+    expect(second.side).toBeNull();
+    expect(second.scales).toEqual({});
+    expect(second.dots).toEqual([]);
+    expect(second.drawings).toEqual([{ kind: "Mesh (BoxGeometry)", center: [0.5, 1, 0], size: [0.01, 0.02, 0.03], color: "#808080", opacity: 1 }]);
+  });
+
+  it("follows the dots that are drawn, each with its own colour, when a set shows only some of its dots", () => {
+    // Only every fourth dot is drawn, and never the first of each four: following every so-manieth dot would find none.
+    // The lower half of those drawn is red and the upper half blue.
+    const code = `
+      const blood = lumen.dots(48, { size: 0.001 });
+      return () => {
+        for (let i = 0; i < blood.count; i++) {
+          if (i % 4 !== 1) { blood.hide(i); continue; }
+          blood.place(i, [0, 1.2 + i / 1000, 0]);
+          blood.color(i, i < 24 ? lumen.colors.oxygenRich : lumen.colors.oxygenPoor);
+        }
+      };`;
+    const { trace } = runTrial({ code, steps: 1, seconds: [1], bounds, trace: true });
+    const [blood] = trace![0].dots;
+    expect([blood.count, blood.drawn, blood.radius]).toEqual([48, 12, 0.001]);
+    expect(blood.tracks).toHaveLength(12);
+    expect(blood.tracks.every((followed) => followed.some((point) => point !== null))).toBe(true);
+    expect(blood.trackColors.filter((color) => color === "#ff5a64")).toHaveLength(6);
+    expect(blood.trackColors.filter((color) => color === "#6f8cff")).toHaveLength(6);
+  });
 });

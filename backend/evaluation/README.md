@@ -24,6 +24,7 @@ Measures how well the tutor does, so the same numbers can be taken again after a
 - `hand_sheet.py`: writes `hand-sheet.md` (every item as the judge reads it, with its cited articles and the checks, without any verdicts) and a blank `hand-grades.csv` to fill in. Free. `agree.py` reads the filled-in CSV like a judge's grades.
 - `agree.py`: compares two grade files for the same items (two judges, two runs, or a judge and a person): verdicts in common per check, Cohen's kappa, and every disagreement with both reasons. Free.
 - `animations.py`: compares the two animation guides, the one that teaches `kit` (the tested helpers in `frontend/src/session/kit.ts`) and the one with `lumen` alone. Each build is one code animation made without planning, as `scripts/try_animation.py` makes it, for each topic in `animation_topics.json`, each arm and each repeat, interleaved. Both arms run on the same code; only the guide differs, chosen per build (the `animation_kit` setting chooses it for the app). Records per build whether it was finished, hand-ins, those the trial sent back, tokens, cost, time, code length, steps, how many `kit` calls the code makes, and the trial run again (free, in Node). Writes `builds.jsonl`, a playable session for each animation, `report.md`, and `claude.jsonl` (every request to Claude and its reply, whole, with the build it was for). Spends API credit (about $0.55 a build); `--pilot` is 4 builds. A third arm, `skills`, is built only when named (`--arms raw skills`): there the agent has no `kit` but the skills it saved from earlier animations (`app/skills.py`). It first builds the `training` topics of `animation_topics.json` in order, from no skills, into `library/` in the run's folder (about $1 each), then builds the test topics, each from a copy of that library of its own (`copies/`), so no test build sees what another saved. `--library` tests with a library trained in an earlier run; `--train-only` trains and stops. The report then has a section on the training, the library and what each test build called, added and had thrown.
+- `critic.py`: tests the animation critic (`app/critic.py`) on animations an earlier `animations.py` run built, and on copies of them broken on purpose (no dots, the two colours of blood swapped, blood run backward, nothing see-through, dots too small, tints and labels on the other side of the heart, the steps' notes out of order). Writing each one's record and checking that a break shows in it is free (Node only). Having the critic read them spends API credit (about 7 cents a reading) and asks for `--allow-spend`. Reports how many built animations passed (each failure listed to be read, since nobody has marked them right or wrong), how many broken copies failed, by kind, and what a reading cost. `--model` reads the same records with another model.
 - `run.py`: runs every combination of topic, mode, length and student profile against a running backend, over HTTP like the browser.
 
 ## Running
@@ -49,6 +50,13 @@ python -m evaluation.animations --pilot --allow-spend
 python -m evaluation.animations --repeats 3 --allow-spend
 python -m evaluation.animations --arms kit raw skills --repeats 2 --allow-spend   # with the skills arm: 8 training builds first
 python -m evaluation.animations --report data/eval_runs/animations-<when>
+```
+
+To test the critic on what such a run built (the first line is free; the second spends):
+
+```bash
+python -m evaluation.critic data/eval_runs/animations-<when>
+python -m evaluation.critic --cases data/eval_runs/critic-<when> --allow-spend
 ```
 
 To grade a run's questions (a few cents each), then report again:

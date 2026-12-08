@@ -88,5 +88,44 @@
       "intent": "Show the right ventricle squeezing and blood moving out along the pulmonary trunk into both pulmonary arteries as it does, then the ventricle relaxing and refilling from the right atrium.",
       "tests": "Squeezing and flow timed together: calling several saved skills in one animation."
     }
+  ],
+  "about_held_back": "Topics built for the first time on 2026-12-08, after the record of the trial (app/trace.py) and the critic's instructions (app/critic.py) had been written and corrected against the animations of the topics above. Nothing was changed for them: they are there to see whether the critic holds up on animations it was not developed on (`--held-back`). Each has something the earlier animations got wrong or the record found hard.",
+  "held_back": [
+    {
+      "id": "whole-circuit",
+      "title": "Watch: both sides of the heart at once",
+      "intent": "Show oxygen-poor blood passing through the right atrium and right ventricle to the pulmonary trunk while, at the same time, oxygen-rich blood passes through the left atrium and left ventricle to the aorta.",
+      "tests": "Two kinds of blood at once: each side must keep its own colour and its own way."
+    },
+    {
+      "id": "rca-blockage",
+      "title": "Watch: what a blockage in the right coronary artery stops",
+      "intent": "Show blood flowing from the aorta down the right coronary artery, then a blockage partway along it, with flow stopping beyond the blockage.",
+      "tests": "Flow that stops partway, on a vessel no earlier blockage was on: the record does not say when in a step dots are drawn."
+    },
+    {
+      "id": "artery-beside-vein",
+      "title": "Watch: an artery and a vein side by side",
+      "intent": "Show blood running down the anterior interventricular artery (LAD) toward the apex and blood coming back up the great cardiac vein beside it, in opposite directions.",
+      "tests": "Two thin vessels lying against each other with blood going opposite ways, in two colours."
+    },
+    {
+      "id": "tricuspid-muscles",
+      "title": "Watch: what holds the tricuspid valve shut",
+      "intent": "Show the right ventricle squeezing while its papillary muscles hold the leaflets of the tricuspid valve, so that blood does not go back into the right atrium.",
+      "tests": "Mostly not flow, and built on leaflets and papillary muscles, whose middles are not the middles of their boxes."
+    },
+    {
+      "id": "septal-branches",
+      "title": "Watch: blood reaching the wall between the ventricles",
+      "intent": "Follow blood from the anterior interventricular artery (LAD) into its septal branches.",
+      "tests": "One stream dividing into many thin branches."
+    },
+    {
+      "id": "aortic-valve-shuts",
+      "title": "Watch: the aortic valve opening and shutting",
+      "intent": "Show blood leaving the left ventricle through the open aortic valve into the ascending aorta, then the valve shutting as the ventricle relaxes, with the blood staying in the aorta.",
+      "tests": "A step where flow through a valve must stop: where the earlier animations showed blood crossing a valve called shut."
+    }
   ]
 }

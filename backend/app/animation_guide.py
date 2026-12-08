@@ -309,8 +309,8 @@ The statements carry the facts, each with its source like any other statement; t
 - `lumen.structures`: the id of every structure on the model.
 - `lumen.steps`, `lumen.step`, `lumen.stepTime`: how many steps the part has; the one showing, from 0; the seconds since it began.
 - `lumen.colors`: `oxygenRich`, `oxygenPoor`, `highlight`, `compare`, `damage`, `lost`: the colors the rest of the app uses, as numbers.
-- `lumen.center(id)`: the middle of a structure, a point.
-- `lumen.bounds(id)`: its box, `{{ min, max, center, size }}`, each a point.
+- `lumen.center(id)`: the middle of a structure, a point that is inside it: the middle of a chamber's cavity, a point halfway along a long vessel's trunk.
+- `lumen.bounds(id)`: its box, `{{ min, max, center, size }}`, each a point. `center` is the same point as `lumen.center(id)`, which need not be the middle of the box.
 - `lumen.pieces(id)`: a vessel's centre-line pieces as `[{{ id, length }}]`, the trunk first and then its branches. Empty for a structure that is not a tube.
 - `lumen.centerline(pieceOrStructureId)`: the points along one piece. A structure id stands for its first piece. Throws for a structure with no centre line.
 - `lumen.pointAt(pieceId, metres)`: the point that far along a piece.

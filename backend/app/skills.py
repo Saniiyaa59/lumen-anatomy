@@ -360,6 +360,10 @@ def describe(line: dict[str, Any]) -> str:
     if event == "browser_error":
         blamed = f'Thrown inside {line.get("blamed")}.' if line.get("blamed") else "No saved skill is named in it, so none is blamed."
         return f'"{line.get("title")}" stopped in a student\'s browser: {line.get("error")}\n      {blamed}'
+    if event == "critic":
+        said = f'the critic read "{line.get("title")}" (hand-in {line.get("hand_in")}): {str(line.get("outcome")).upper()}. {line.get("summary") or ""}'
+        said += "".join(f'\n      - step {problem.get("step")}: {problem.get("problem")}' for problem in line.get("problems") or [])
+        return said + "".join(f"\n      - dropped, not in the record: {unfounded}" for unfounded in line.get("unfounded") or [])
     if event in ("retired", "removed"):
         return f'{event} {line.get("skill")} by hand'
     return json.dumps(line)

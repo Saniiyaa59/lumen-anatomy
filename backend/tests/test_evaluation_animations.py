@@ -153,6 +153,24 @@ def skilled(llm, trials):
     return lambda kit, usage, skills=False: Agent(llm, region, articles, usage, trial=trials, animation_kit=kit, skills=skills)
 
 
+def test_the_held_back_topics_are_none_of_the_others():
+    held_back = animations.load_topics(key="held_back")
+    others = animations.load_topics() + animations.load_topics(key="training")
+    assert len({topic["id"] for topic in held_back}) == len(held_back) == 6
+    assert all(topic["title"] and topic["intent"] and topic["tests"] for topic in held_back)
+    for field in ("id", "title", "intent"):
+        assert not {topic[field] for topic in held_back} & {topic[field] for topic in others}
+
+
+def test_held_back_builds_those_topics_and_no_others(tmp_path, capsys):
+    def never(*told):
+        raise AssertionError("no agent should be made")
+
+    # Without --allow-spend it says what it would build, and builds nothing.
+    assert animations.main(["--held-back", "--arms", "raw", "--repeats", "1"], make_agent=never, runs_dir=tmp_path) == 1
+    assert "6 animations to build" in capsys.readouterr().out
+
+
 def test_the_training_topics_are_other_animations_than_the_ones_tested():
     training, tested = animations.load_topics(key="training"), animations.load_topics()
     assert len({topic["id"] for topic in training}) == len(training) >= 6

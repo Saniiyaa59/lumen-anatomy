@@ -82,17 +82,20 @@ export class LiveSessions {
 
   /**
    * Start a session from what the student asked for and, optionally, their notes as a PDF.
-   * An empty request opens the model to explore. Returns the structures the tutor's
-   * answer points to, if its first reply was an answer, for the caller to select.
+   * An empty request opens the model to explore. `selected` is what they have selected on
+   * the model, which goes to the tutor with the request so "this" can be understood; with
+   * nothing asked it is left out. Returns the structures the tutor's answer points to, if
+   * its first reply was an answer, for the caller to select.
    */
-  async start(request: string, notes: (Blob & { name: string }) | null, options?: SessionOptions): Promise<string[]> {
+  async start(request: string, notes: (Blob & { name: string }) | null, options?: SessionOptions, selected: readonly string[] = []): Promise<string[]> {
     this.player.close();
     this.player.setPending(true);
     try {
       const upload = notes ? { filename: notes.name, data: await toBase64(notes) } : null;
       const key = newProgressKey();
-      const reply = await this.watching(key, () => this.api.startSession(request, upload, key, options));
-      return await this.open(reply, []);
+      const about = request.trim() === "" ? [] : [...selected];
+      const reply = await this.watching(key, () => this.api.startSession(request, upload, key, options, about));
+      return await this.open(reply, [], about);
     } catch (error) {
       this.player.setError(messageOf(error));
       return [];
@@ -110,7 +113,7 @@ export class LiveSessions {
     this.player.setPending(true);
     try {
       const reply = await this.watching(asking.session_id, () => this.api.replyToTutor(asking.session_id, text));
-      return await this.open(reply, [...asking.chat, { from: "student", text }]);
+      return await this.open(reply, [...asking.chat, { from: "student", text }], asking.about ?? []);
     } catch (error) {
       // The backend forgets a reply that failed, so take it back off the screen too.
       this.player.setAsking(asking);
@@ -133,7 +136,7 @@ export class LiveSessions {
     const before = state.messages;
     const after = session.parts.length === 0 ? -1 : state.index;
     this.player.setError(null);
-    this.player.setMessages([...before, { from: "student", text, statements: [], after }]);
+    this.player.setMessages([...before, { from: "student", text, statements: [], after, ...(selected.length > 0 && { about: [...selected] }) }]);
     this.player.setPending(true);
     try {
       const reply = await this.watching(session.session_id, () => this.api.chat(session.session_id, { text, selected, part_id: currentPart(state)?.id ?? null }));
@@ -158,12 +161,15 @@ export class LiveSessions {
     }
   }
 
-  /** Act on the reply that opens a session: show the tutor's question, or begin the session and fetch its first part. */
-  private async open(reply: unknown, chat: ChatLine[]): Promise<string[]> {
+  /**
+   * Act on the reply that opens a session: show the tutor's question, or begin the session and fetch its first part.
+   * `about` is what the student had selected when they made the request; it is kept with the request, to show under it.
+   */
+  private async open(reply: unknown, chat: ChatLine[], about: string[]): Promise<string[]> {
     if (isTutorQuestion(reply)) {
       mustFit(checkQuestion(reply), "a question");
       const { session_id, request, question } = reply as TutorQuestion;
-      this.player.setAsking({ session_id, request, question, chat: [...chat, { from: "tutor", text: question.text }] });
+      this.player.setAsking({ session_id, request, question, chat: [...chat, { from: "tutor", text: question.text }], ...(about.length > 0 && { about }) });
       return [];
     }
     mustFit(checkStart(reply), "a session");
@@ -172,7 +178,8 @@ export class LiveSessions {
     // Keep what was said before the session opened: the request, any questions and answers, and the tutor's answer.
     const said: SessionMessage[] = chat.map((line) => ({ from: line.from, text: line.text, statements: [], after: -1 }));
     if (answer) said.push({ from: "tutor", text: "", statements: answer.statements, after: -1, pointTo: answer.point_to });
-    if (said.length > 0) this.player.setMessages([{ from: "student", text: start.request, statements: [], after: -1 }, ...said]);
+    // The request alone is drawn from the session, so it is only kept here when something goes with it.
+    if (said.length > 0 || about.length > 0) this.player.setMessages([{ from: "student", text: start.request, statements: [], after: -1, ...(about.length > 0 && { about }) }, ...said]);
     // With no plan the student is exploring: there is no part to fetch.
     if (start.plan.length === 0) return answer?.point_to ?? [];
     const { runId } = this.player.getState();

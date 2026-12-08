@@ -555,6 +555,8 @@ class StartRequest(_Model):
     learner_id: str | None = Field(default=None, pattern=LEARNER_ID)
     mode: SessionMode = "teach"
     length: SessionLength = "standard"
+    # Structure ids selected on the model when they asked, so "this" in the request can be understood, as in ChatRequest.
+    selected: list[str] = Field(default_factory=list)
 
 
 class ClickAnswer(_Model):

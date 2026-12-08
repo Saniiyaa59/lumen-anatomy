@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     # How many strikes retire a saved skill, with nobody's say-so (app/skills.py). A strike is a failure the skill
     # is to blame for: it threw in a student's browser, or the agent gave up calling it. 0 never retires one.
     skill_retire_after: int = 2
+    # Whether a code animation that passed every other check is read by a critic before it is accepted: a request to
+    # Claude of its own, given only the notes and a written record of what the code did (app/critic.py).
+    animation_critic: bool = False
+    critic_model: str = ""  # empty means the agent's own model
+    # How many times one animation may be sent back to be fixed on the critic's word. After that it is shown as it is.
+    critic_send_backs: int = 1
     # Where the skills and the log of what happened to them are kept.
     skills_dir: Path = REPO_ROOT / "data" / "skills"
 

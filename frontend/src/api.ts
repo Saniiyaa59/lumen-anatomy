@@ -103,8 +103,17 @@ export interface NotesUpload {
 // Study sessions; see docs/session_format.md. Replies are returned unchecked:
 // the caller checks them against the format and the loaded model.
 
-/** `progressKey` is any string the browser makes up, to ask with getProgress what the tutor is doing before the session has an id. */
-export function startSession(request: string, notes: NotesUpload | null, progressKey?: string, options?: SessionOptions): Promise<unknown> {
+/**
+ * `progressKey` is any string the browser makes up, to ask with getProgress what the tutor is doing before the session has an id.
+ * `selected` is what the student had selected on the model when they asked, so the tutor knows what "this" means.
+ */
+export function startSession(
+  request: string,
+  notes: NotesUpload | null,
+  progressKey?: string,
+  options?: SessionOptions,
+  selected: readonly string[] = [],
+): Promise<unknown> {
   const learner = learnerId()
   return post('/api/sessions', {
     request,
@@ -112,6 +121,7 @@ export function startSession(request: string, notes: NotesUpload | null, progres
     ...(options ?? {}),
     ...(progressKey ? { progress_key: progressKey } : {}),
     ...(learner ? { learner_id: learner } : {}),
+    ...(selected.length > 0 ? { selected } : {}),
   })
 }
 

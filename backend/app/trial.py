@@ -28,7 +28,7 @@ import logging
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from typing import Any, Callable, Sequence
 
@@ -81,10 +81,16 @@ MEANS = ("tinted", "labelled", "framed", "noted")  # how a step can show a struc
 
 @dataclass
 class TrialResult:
-    """What a trial found wrong, and what each step showed, one per step: the ids under each of MEANS, and "dots" (bool)."""
+    """What a trial found wrong, and what each step showed, one per step: the ids under each of MEANS, and "dots" (bool).
+
+    Asked for a trace, also what each step did in full (`StepTrace` in frontend/src/session/trial.ts) and the
+    colours `lumen.colors` names; app/trace.py writes those out as text.
+    """
 
     problems: list[str]
     steps: list[dict[str, Any]]
+    trace: list[dict[str, Any]] | None = None
+    colors: dict[str, str] = field(default_factory=dict)
 
 
 def forbidden_names(code: str) -> list[str]:
@@ -119,8 +125,11 @@ def try_animation(
     return result.problems
 
 
-def run_trial(code: str, seconds: Sequence[float], region: Region, skills: Sequence[dict[str, str]] = ()) -> TrialResult | None:
-    """Run an animation's code through every step: what is wrong with it and what each step showed, or None if it could not be tried."""
+def run_trial(code: str, seconds: Sequence[float], region: Region, skills: Sequence[dict[str, str]] = (), trace: bool = False) -> TrialResult | None:
+    """Run an animation's code through every step: what is wrong with it and what each step showed, or None if it could not be tried.
+
+    With `trace`, what each step did is written down in full as well, for the critic (app/critic.py).
+    """
     node = shutil.which("node")
     if node is None:
         log.warning("Node is not installed, so the animation was not tried before it was sent. Install Node to have its code checked here.")
@@ -128,7 +137,7 @@ def run_trial(code: str, seconds: Sequence[float], region: Region, skills: Seque
     if not (FRONTEND / "node_modules" / "vite").is_dir():
         log.warning("frontend/node_modules is missing, so the animation was not tried before it was sent. Run `npm install` in frontend/.")
         return None
-    trial = json.dumps({"code": code, "steps": len(seconds), "seconds": list(seconds), "bounds": _bounds(region), "skills": [dict(skill) for skill in skills]})
+    trial = json.dumps({"code": code, "steps": len(seconds), "seconds": list(seconds), "bounds": _bounds(region), "skills": [dict(skill) for skill in skills], "trace": trace})
     try:
         ran = subprocess.run([node, str(SCRIPT)], input=trial, capture_output=True, text=True, encoding="utf-8", cwd=FRONTEND, timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
@@ -142,7 +151,7 @@ def run_trial(code: str, seconds: Sequence[float], region: Region, skills: Seque
         log.warning("The animation's trial run failed (exit %s) and was skipped: %s", ran.returncode, (ran.stderr or ran.stdout).strip()[-600:])
         return None
     found = json.loads(answer)
-    return TrialResult(list(found["problems"]), list(found.get("steps", [])))
+    return TrialResult(list(found["problems"]), list(found.get("steps", [])), found.get("trace"), dict(found.get("colors") or {}))
 
 
 @cache

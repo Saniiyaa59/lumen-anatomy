@@ -38,7 +38,8 @@ from app.animation_guide import MAX_AGENT_CODE_CHARS
 from app.animation_guide import guide as animation_guide
 from app.articles import Articles
 from app.config import settings
-from app.llm import LLM, LLMError, Usage
+from app.critic import Critic
+from app.llm import LLM, ClaudeLLM, LLMError, Usage
 from app.progress import Progress, describe_lookup
 from app.region import Region
 from app.session_check import check_part
@@ -270,6 +271,7 @@ class Brief:
     notebook: list[Checked] = field(default_factory=list)  # quotes accepted in work handed in this session, oldest first, for later work to reuse
     mode: SessionMode = "teach"  # how the session is run, chosen by the student (MODE_NOTES)
     length: SessionLength = "standard"  # how many parts it has (PLAN_SIZES)
+    selected: list[str] = field(default_factory=list)  # structure ids the student had selected on the model when they made the request
 
     def plan_size(self) -> tuple[int, int]:
         return PLAN_SIZES[(self.mode, self.length)]
@@ -325,6 +327,16 @@ class _SkillBuild:
     threw_last: set[str] = field(default_factory=set)
 
 
+@dataclass
+class _Critique:
+    """One animation being built with the critic on: how often it was handed in and sent back on the critic's word, and how that ended."""
+
+    hand_ins: int = 0
+    sent_back: int = 0
+    # "passed"; "shown anyway" (still wrong when it could be sent back no more); "could not judge". None while it is being built.
+    outcome: str | None = None
+
+
 class Agent:
     def __init__(
         self,
@@ -335,8 +347,15 @@ class Agent:
         trial: Trial = try_animation,
         animation_kit: bool | None = None,
         skills: SkillLibrary | bool | None = None,
+        critic: Critic | bool | None = None,
     ):
         self.llm = llm
+        # Who reads a code animation once more before it is accepted (app/critic.py), or None when that is off.
+        # `critic` is one to use, True for one made from the settings, False for none; the `animation_critic` setting if not given.
+        reads = settings.animation_critic if critic is None else critic
+        self.critic: Critic | None = reads if isinstance(reads, Critic) else Critic(ClaudeLLM(model=settings.critic_model) if settings.critic_model else llm) if reads else None
+        self._critiques: dict[str, _Critique] = {}  # by part id, while each is built
+        self.critiques: list[dict[str, Any]] = []  # every reading the critic made for this agent, oldest first
         # The skills it has saved from earlier animations and may add to (app/skills.py), or None when that is off.
         # `skills` is a library to use, True for the one in the settings, False for none; the `animation_skills` setting if not given.
         wanted = settings.animation_skills if skills is None else skills
@@ -508,6 +527,12 @@ class Agent:
     def _background(self, brief: Brief) -> str:
         """What the session is for and what has happened so far, as text for a task."""
         lines = [f"The student asked: {brief.request}" if brief.request else "The student opened the model to explore it; they have not asked for anything yet."]
+        if brief.request and brief.selected:
+            lines.append(
+                "When they asked, they had selected on the model: "
+                + ", ".join(f"{self.region.name_of(i)} ({i})" for i in brief.selected)
+                + '. If what they asked points at something ("this", "here"), it means these.'
+            )
         if MODE_NOTES[brief.mode]:
             lines.append(MODE_NOTES[brief.mode])
         if brief.conversation:
@@ -691,8 +716,14 @@ class Agent:
         )
         if item.kind == "code_animation":
             task += f"\n\n{self.animation_guide}"
-            if self.skills is not None:
-                return self._build_with_skills(brief, item, task, self.skills)
+            if self.critic is not None:
+                self._critiques[item.part_id] = _Critique()
+            try:
+                if self.skills is not None:
+                    return self._build_with_skills(brief, item, task, self.skills)
+                return self._work(task, SUBMIT_PART_TOOLS[item.kind], lambda raw: self._accept_part(brief, item, raw), stage=f"part {item.part_id}", brief=brief, doing=f"Building “{item.title}”")
+            finally:
+                self._critiques.pop(item.part_id, None)
         return self._work(task, SUBMIT_PART_TOOLS[item.kind], lambda raw: self._accept_part(brief, item, raw), stage=f"part {item.part_id}", brief=brief, doing=f"Building “{item.title}”")
 
     def _build_with_skills(self, brief: Brief, item: PlannedPart, task: str, library: SkillLibrary) -> Part:
@@ -729,6 +760,14 @@ class Agent:
             assert isinstance(part, CodeAnimation)
             names = [skill.name for skill in part.skills]
             library.record("hand_in", part=item.part_id, number=state.hand_ins, accepted=True, called=names, new=new, problems=[], **handed)
+            # With the critic on, a skill is kept only from an animation the critic passed: one that shows the wrong thing
+            # may do so because of the skill, and one nobody read is no better known.
+            reading = self._critiques.get(item.part_id)
+            if reading is not None and reading.outcome != "passed":
+                why = "the critic could not read the animation it came with" if reading.outcome == "could not judge" else "the critic did not pass the animation it came with"
+                for skill in state.keep:
+                    library.record("skill_dropped", part=item.part_id, skill=skill.name, why=why)
+                state.keep = []
             for skill in state.keep:
                 skill.made_for, skill.made_at = item.title, time.strftime("%Y-%m-%dT%H:%M:%S")
                 try:
@@ -742,7 +781,7 @@ class Agent:
             return part
 
         def finished(part: CodeAnimation | None, error: str | None) -> None:
-            timings = [timing for timing in self.usage.snapshot()["timings"] if timing.get("stage") == stage]
+            timings = [timing for timing in self.usage.snapshot()["timings"] if timing.get("stage") in (stage, f"critic {item.part_id}")]
             names = [skill.name for skill in part.skills] if part else []
             # A throw is held against a skill only on evidence that the skill was at fault. One the agent cured by
             # calling it differently, so that the accepted animation still calls it, was a wrong input and is let go.
@@ -911,9 +950,60 @@ class Agent:
             "which may stay as they were (give each statement its source again). Leave view.side out.\n\n"
             f"{self.animation_guide}{on_file}"
         )
-        fixed = self._work(task, SUBMIT_PART_TOOLS["code_animation"], lambda raw: self._accept_part(brief, item, raw), stage=f"repair {part.id}", brief=brief, doing=f"Fixing the animation in “{part.title}”")
+        if self.critic is not None:  # a fix is read like any other animation
+            self._critiques[part.id] = _Critique()
+        try:
+            fixed = self._work(task, SUBMIT_PART_TOOLS["code_animation"], lambda raw: self._accept_part(brief, item, raw), stage=f"repair {part.id}", brief=brief, doing=f"Fixing the animation in “{part.title}”")
+        finally:
+            self._critiques.pop(part.id, None)
         assert isinstance(fixed, CodeAnimation)
         return fixed
+
+    def _critique(self, item: PlannedPart, part: CodeAnimation, reading: _Critique) -> list[str]:
+        """Have the critic read an animation that passed every other check. Returns what to send back, or nothing to accept it.
+
+        Wrong, it goes back to be fixed while it may: CRITIC_SEND_BACKS times, and never on the last hand-in a part
+        has, which would lose the part. After that it is shown as it is, which is how every animation was shown
+        before there was a critic, and the reading is written down. New skills are kept only from one that passed
+        (`_build_with_skills`). A critic that could not judge lets the part through.
+        """
+        assert self.critic is not None
+        for stage in (f"part {part.id}", f"repair {part.id}"):
+            self.progress.step(stage, "Having a second reader check what the animation shows")
+        building = self._skill_builds.get(item.part_id)
+        new = list(building.keep) if building is not None else []
+        on_file = self.skills.active() if self.skills is not None and new else []
+        started = time.monotonic()
+        review = self.critic.judge(part, self.region, item.intent, new, on_file, usage=self.usage)
+        took = time.monotonic() - started
+        again = review is not None and not review.passed and reading.sent_back < settings.critic_send_backs and reading.hand_ins < MAX_HAND_INS
+        outcome = "could not judge" if review is None else "passed" if review.passed else "sent back" if again else "shown anyway"
+        written = {"part": part.id, "title": part.title, "hand_in": reading.hand_ins, "outcome": outcome, **(review.as_json() if review is not None else {})}
+        self.critiques.append(written)
+        if self.skills is not None:
+            self.skills.record("critic", **written)
+        self.usage.record({
+            "at": round(time.time(), 2), "stage": f"critic {part.id}", "claude_seconds": round(review.seconds if review else 0.0, 2), "here_seconds": round(took - (review.seconds if review else 0.0), 2),
+            "did": f"critic: {outcome}" + ("".join(f"; {problem.said()[:160]}" for problem in review.problems[:3]) if review else ""),
+            "output_tokens": review.output_tokens if review else 0, "input_tokens": review.input_tokens if review else 0, "cached_share": 0.0,
+        })  # fmt: skip
+        log.info("critic | %s | %s in %.1fs%s", part.id, outcome, took, "".join(f"\n      - {problem.said()}" for problem in review.problems) if review else "")
+        if again:
+            assert review is not None
+            reading.sent_back += 1
+            return [
+                "A second reader was given this animation's notes and a written record of what its code did in a trial run, and not the code. It found that the animation does not show what its notes say:",
+                *(f"critic, {problem.said()}" for problem in review.problems),
+                "Fix these in the code (or, where the notes are what is wrong, in the notes) and hand the whole part in again. "
+                "The record puts each dot in a structure by measuring, which can be off where two structures lie against each other: if a point above rests only on that, leave it.",
+            ]
+        reading.outcome = outcome
+        if review is not None and building is not None and self.skills is not None:
+            for name, same in review.duplicates.items():
+                if any(skill.name == name for skill in building.keep):
+                    building.keep = [skill for skill in building.keep if skill.name != name]
+                    self.skills.record("skill_dropped", part=part.id, skill=name, why=f"the critic found it does the same job as {same}, which is already kept")
+        return []
 
     def _source(self, brief: Brief, evidence: Any, path: str, problems: list[str], found: list[Checked] | None = None, said: str = "") -> dict | None:
         """Turn the agent's evidence for a statement into a session source, or record why it is not good enough.
@@ -1012,6 +1102,9 @@ class Agent:
                 item.evidence = self._planned_evidence(brief, raw)
 
     def _accept_part(self, brief: Brief, item: PlannedPart, raw: dict) -> Part:
+        reading = self._critiques.get(item.part_id) if item.kind == "code_animation" else None
+        if reading is not None:
+            reading.hand_ins += 1
         problems: list[str] = []
         found: list[Checked] = []
         draft = self._with_sources(brief, raw, "part", problems, found)
@@ -1064,6 +1157,11 @@ class Agent:
             problems += seeing
         if problems:
             raise _Rejected(problems)
+        if isinstance(part, CodeAnimation) and reading is not None:
+            # Last, and only for what passed everything else: it is a request to Claude, where the other checks cost nothing.
+            wrong = self._critique(item, part, reading)
+            if wrong:
+                raise _Rejected(wrong)
         if isinstance(part, MultipleChoice):
             part = _shuffled(part)
         self._note(brief, found)

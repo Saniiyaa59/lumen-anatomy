@@ -87,9 +87,9 @@ export interface AnimationApi {
   readonly stepTime: number;
   /** Colors the rest of the app uses, so an animation matches it. */
   readonly colors: Readonly<Record<"oxygenRich" | "oxygenPoor" | "highlight" | "compare" | "damage" | "lost", number>>;
-  /** The middle of a structure. */
+  /** The middle of a structure: a point inside it, which the middle of its box often is not (../middles.ts). */
   center(structureId: string): Point;
-  /** A structure's bounding box, its middle and its size along x, y and z. */
+  /** A structure's bounding box, its middle (the same point as `center` gives) and its size along x, y and z. */
   bounds(structureId: string): { min: Point; max: Point; center: Point; size: Point };
   /** The pieces of a vessel's centre line: the trunk first, then its branches. */
   pieces(structureId: string): { id: string; length: number }[];
