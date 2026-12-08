@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Point } from "../centerlines.ts";
 import { structures } from "../registry.ts";
 import { AnimationRun, type AnimationHost } from "./animation.ts";
+import type { SkillSource } from "./skills.ts";
 
 /*
  * A trial run of a code animation, without a browser.
@@ -28,6 +29,8 @@ export interface TrialInput {
   seconds?: number[];
   /** Each structure's box in the model's frame, as the viewer would measure it from the meshes. */
   bounds: Record<string, { min: Point; max: Point }>;
+  /** The saved skills the code may call (./skills.ts). */
+  skills?: SkillSource[];
 }
 
 /** What a step showed while it played: the structures it tinted, labelled, framed (camera) or put a note on, and whether it drew dots. */
@@ -102,7 +105,7 @@ export function runTrial(input: TrialInput): TrialResult {
   const size = model.getSize(new THREE.Vector3());
   const reach = model.clone().expandByScalar(STRAY_MARGIN * Math.max(size.x, size.y, size.z));
 
-  const animation = new AnimationRun(input.code, host, layer, () => undefined, input.steps, 0);
+  const animation = new AnimationRun(input.code, host, layer, () => undefined, input.steps, 0, input.skills ?? []);
   if (animation.error !== null) return failed(`The code failed while setting up or entering step 1: ${animation.error}`);
 
   /** Where the dots drawn now are: how many, and one that is far from the model, if any. */

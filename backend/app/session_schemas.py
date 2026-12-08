@@ -11,7 +11,7 @@ model is checked in the browser, which has the model loaded.
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 SESSION_FORMAT = "lumen.session/0.1"
 
@@ -384,6 +384,17 @@ class AnimationStep(_Model):
     seconds: float = Field(ge=MIN_STEP_SECONDS, le=MAX_STEP_SECONDS)  # how long it plays before the next, when playing on its own
 
 
+class SkillCode(_Model):
+    """A skill an animation's code calls as `skills.<name>` (app/skills.py): one JavaScript function expression.
+
+    It travels with the part, so the part plays the same wherever it is opened and whatever has
+    happened to the library since.
+    """
+
+    name: Text
+    code: str = Field(min_length=1, max_length=MAX_CODE_CHARS)
+
+
 class CodeAnimation(_Part):
     """An animation written as JavaScript, which the browser runs (frontend/src/session/animation.ts).
 
@@ -393,12 +404,21 @@ class CodeAnimation(_Part):
     checked here, and whether it runs is found out by running it. `view` and `hide` are
     how the part opens. The student walks through `steps`, each with its own statements,
     which are checked like any others; the part's own `statements` are an introduction
-    and may be empty.
+    and may be empty. `skills` holds the saved skills the code calls, and those they call.
     """
 
     kind: Literal["code_animation"]
     code: str = Field(min_length=1, max_length=MAX_CODE_CHARS)
     steps: list[AnimationStep] = Field(min_length=MIN_STEPS, max_length=MAX_STEPS)
+    skills: list[SkillCode] = []
+
+    @model_serializer(mode="wrap")
+    def _without_empty_skills(self, write):
+        """A part that calls no skill is written without the field, as every part was before there were skills."""
+        written = write(self)
+        if not written.get("skills"):
+            written.pop("skills", None)
+        return written
 
 
 Part = Annotated[Demonstration | Pulse | DamageSlider | ClickCase | MultipleChoice | Scene | CodeAnimation, Field(discriminator="kind")]

@@ -11,9 +11,15 @@ guide from before them, with `lumen` alone. Both run on the same runtime, which 
 has `kit`; only what the agent is told differs, so the two can be compared
 (backend/evaluation/animations.py).
 
+A third, `SKILLS_GUIDE`, is given when the `animation_skills` setting is on: `lumen` alone
+again, and `skills`, the functions the agent itself wrote for earlier animations and
+kept (app/skills.py). It says how to call them and how to save a new one; the list of
+the skills there are is added after it for each animation.
+
 The tables of `kit` and `lumen` must say what frontend/src/session/kit.ts and animation.ts do.
 """
 
+from app.skills import MAX_DESCRIPTION_CHARS, MAX_EXAMPLES, MAX_NEW_SKILLS, MAX_SKILL_CHARS, MIN_EXAMPLES
 from app.session_schemas import MAX_CODE_CHARS, MAX_STEP_SECONDS, MAX_STEP_STATEMENTS, MAX_STEP_TITLE_CHARS, MAX_STEPS, MIN_STEP_SECONDS, MIN_STEPS
 
 # The agent's reply has to hold the code and everything else it hands in, so its code may not be as long as the format allows.
@@ -154,7 +160,86 @@ Helpers for what nearly every animation needs, built on `lumen` and tested: a pa
 
 """
 
-# What differs between the two guides, by placeholder.
+# The skill the guide with skills shows, as it would be handed in under `new_skills`, and code that calls it.
+# Both are run through the checks and the trial in the tests (backend/tests/test_skills.py).
+SKILL_EXAMPLE = {
+    "name": "beatChambers",
+    "description": "Makes chambers beat: each squeezes by `amount` for the first two fifths of every `period` seconds, then rests. `chambers` is one id or a list. Returns { update(t) }.",
+    "inputs": "(chambers, { period = 1.6, amount = 0.08 })",
+    "code": """\
+function (chambers, options = {}) {
+  const period = options.period ?? 1.6;
+  const amount = options.amount ?? 0.08;
+  return {
+    update(t) {
+      const phase = (t % period) / period;
+      const squeeze = phase < 0.4 ? Math.sin((phase / 0.4) * Math.PI) : 0;
+      lumen.scale(chambers, 1 - amount * squeeze);
+    },
+  };
+}""",
+    "examples": ['["left_ventricle"]', '["right_atrium", "right_ventricle"], { period: 1.2, amount: 0.05 }'],
+}
+SKILL_EXAMPLE_USE = """\
+const beat = skills.beatChambers(["left_atrium", "left_ventricle"]);
+return {
+  enter(step) {
+    lumen.label(step === 0 ? "left_atrium" : "left_ventricle");
+  },
+  update(t, dt) {
+    beat.update(t, dt);
+  },
+};
+"""
+
+SKILLS_SECTION = (
+    """## `skills`
+
+Functions you wrote for earlier animations and kept, to call instead of writing the same thing again. The ones there are now are listed at the end of this guide, each as `skills.name(inputs)` with what it does and returns. That line is all you are told; `read_skill` shows a skill's code when you need to know more. An error thrown inside a skill names it.
+
+Before you write a stage, look for a skill that does it, and call it. What no skill does, write with `lumen`.
+
+### Saving a skill
+
+What you write here that another animation could use, write as a skill: hand it in under `new_skills`, and have this animation's code call it as `skills.<name>(...)`. A skill is one move with inputs: blood flowing through whichever structures it is given, chambers beating, walls fading to show what is inside them. A whole animation is not a skill, and neither is something only this one would need.
+
+These are checked:
+
+- Inputs are structures. No structure, group or centre-line piece id is written inside a skill: whatever is particular to this animation comes in as an input.
+- No words. A skill writes no caption of its own and states no fact. Captions come in as inputs, and the statements stay in the steps.
+- `code` is one function expression, such as `function (stops, options = {}) { ... }`. It sees `lumen`, `THREE` and `skills`, and nothing of the animation's own.
+- The animation's code calls it: a skill is kept only from an animation that used it and ran.
+- `examples` gives __MIN_EXAMPLES__ or __MAX_EXAMPLES__ argument lists, as JavaScript, on structures other than this animation's. Each is run on its own for a few seconds. A skill that fails on one is sent back once, and left out if it fails again.
+
+So that several can run in one animation, a skill that draws over time returns `{ enter(step), update(t, dt) }` (either may be left out), and the animation's own `enter` and `update` call them. A skill that only works something out, such as a path, returns that. Make what `update` needs once, when the skill is called, not on every frame.
+
+`description` is one or two sentences, at most __MAX_DESCRIPTION_CHARS__ characters: what it does, what each input is and what it returns. A longer one is sent back. Hand in at most __MAX_NEW_SKILLS__ new skills at once, each under __MAX_SKILL_CHARS__ characters, and none that does what a skill you already have does.
+
+A skill as it is handed in, with `name` "__NAME__", `inputs` "__INPUTS__" and `examples` __EXAMPLES__:
+
+```js
+__CODE__
+```
+
+and an animation's code that calls it:
+
+```js
+__USE__```
+
+"""
+    .replace("__MIN_EXAMPLES__", str(MIN_EXAMPLES))
+    .replace("__MAX_EXAMPLES__", str(MAX_EXAMPLES))
+    .replace("__MAX_NEW_SKILLS__", str(MAX_NEW_SKILLS))
+    .replace("__MAX_DESCRIPTION_CHARS__", str(MAX_DESCRIPTION_CHARS))
+    .replace("__MAX_SKILL_CHARS__", f"{MAX_SKILL_CHARS:,}")
+    .replace("__NAME__", SKILL_EXAMPLE["name"])
+    .replace("__INPUTS__", SKILL_EXAMPLE["inputs"])
+    .replace("__EXAMPLES__", " and ".join(f"`{example}`" for example in SKILL_EXAMPLE["examples"]))
+    .replace("__CODE__", SKILL_EXAMPLE["code"])
+    .replace("__USE__", SKILL_EXAMPLE_USE)
+)
+
+# What differs between the guides, by placeholder.
 _KIT = {
     "given": "`kit` and `lumen`",
     "names": "`kit`, `lumen`, `THREE`",
@@ -177,9 +262,22 @@ _RAW = {
 }
 
 
-def guide(kit: bool = True) -> str:
-    """The guide the agent is given with an animation to write: with `kit`, or with `lumen` alone."""
-    parts = _KIT if kit else _RAW
+# With skills, the agent starts from `lumen` alone and builds what `kit` gives ready-made.
+_SKILLS = {
+    **_RAW,
+    "given": "`skills` and `lumen`",
+    "names": "`skills`, `lumen`, `THREE`",
+    "size": ", and with skills to call well under 6,000",
+    "kit_section": SKILLS_SECTION,
+}
+
+
+def guide(kit: bool = True, skills: bool = False) -> str:
+    """The guide the agent is given with an animation to write: with `kit`, with `lumen` alone, or with `lumen` and its own skills.
+
+    With `skills`, the list of the skills there are now is added after it (`app.skills.listing`), since it changes from one animation to the next.
+    """
+    parts = _SKILLS if skills else _KIT if kit else _RAW
     given, names, made, size, kit_section, ends, seen, example = (parts[key] for key in ("given", "names", "made", "size", "kit_section", "ends", "seen", "example"))
     return f"""# Writing a code animation
 
@@ -251,5 +349,6 @@ A part with {EXAMPLE_STEPS} steps. Write your own for what you were asked to sho
 
 GUIDE = guide(kit=True)
 RAW_GUIDE = guide(kit=False)
+SKILLS_GUIDE = guide(skills=True)
 
 assert MAX_AGENT_CODE_CHARS <= MAX_CODE_CHARS

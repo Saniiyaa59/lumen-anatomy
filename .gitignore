@@ -34,3 +34,9 @@ assets/fixtures/notes
 
 # Evaluation runs (backend/evaluation/run.py)
 data/eval_runs/
+
+# Skills the agent saved, and the log of what happened to them (backend/app/skills.py)
+data/skills/
+
+# Copies of training runs kept to test with again (evaluation/animations.py --library)
+data/trained_libraries/

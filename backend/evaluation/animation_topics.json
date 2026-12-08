@@ -37,5 +37,56 @@
       "intent": "Show which valves open and close as the ventricles squeeze and relax: the atrioventricular valves, then the aortic and pulmonary valves.",
       "tests": "Mostly not flow along vessels, where the helpers fit least: checks that kit does not make this worse."
     }
+  ],
+  "about_training": "What the `skills` arm builds first, in this order, starting with no skills and keeping what it saves (app/skills.py). None is one of the topics above, which it is then tested on; but each kind of move the topics above need is practised here on other structures, so the test is of a move carried to a new route, not of something never met. A skill may not name a structure inside it, so a route cannot be carried over, only the move. `tests` says which move the topic practises.",
+  "training": [
+    {
+      "id": "veins-to-left-atrium",
+      "title": "Watch: blood coming back from the lungs",
+      "intent": "Show oxygen-rich blood arriving through the four pulmonary veins and filling the left atrium.",
+      "tests": "Several vessels flowing into one chamber: the plainest flow, to begin with."
+    },
+    {
+      "id": "right-coronary",
+      "title": "Watch: blood down the right coronary artery",
+      "intent": "Follow blood from the ascending aorta into the right coronary artery and on into its right inferolateral branch.",
+      "tests": "Flow along one thin artery: a stream that must stay narrow."
+    },
+    {
+      "id": "chambers-beat",
+      "title": "Watch: the chambers through one heartbeat",
+      "intent": "Show the two atria squeezing first, then the two ventricles, then all four relaxing.",
+      "tests": "Movement that is not flow: chambers squeezing in turn."
+    },
+    {
+      "id": "to-the-lungs",
+      "title": "Watch: blood leaving for the lungs",
+      "intent": "Follow oxygen-poor blood from the right ventricle up the pulmonary trunk to where it divides into the left and right pulmonary arteries.",
+      "tests": "Flow that divides into two branches."
+    },
+    {
+      "id": "back-wall-veins",
+      "title": "Watch: blood draining from the back of the heart",
+      "intent": "Follow blood up the middle cardiac vein and the inferior vein of the left ventricle to where they join the coronary sinus.",
+      "tests": "Small veins joining: centre lines that may be stored either way round."
+    },
+    {
+      "id": "coronary-origins",
+      "title": "Watch: where the coronary arteries begin",
+      "intent": "Show blood in the ascending aorta, with some of it turning off into the right coronary artery and some into the left coronary artery.",
+      "tests": "Two thin branches leaving one wide vessel: wide and narrow streams together."
+    },
+    {
+      "id": "pulmonary-clot",
+      "title": "Watch: what a clot in the left pulmonary artery stops",
+      "intent": "Show blood flowing up the pulmonary trunk into both pulmonary arteries, then a clot partway along the left one, with flow stopping beyond it while the right one keeps flowing.",
+      "tests": "Flow that changes from step to step and stops partway."
+    },
+    {
+      "id": "beat-to-the-lungs",
+      "title": "Watch: one heartbeat sending blood to the lungs",
+      "intent": "Show the right ventricle squeezing and blood moving out along the pulmonary trunk into both pulmonary arteries as it does, then the ventricle relaxing and refilling from the right atrium.",
+      "tests": "Squeezing and flow timed together: calling several saved skills in one animation."
+    }
   ]
 }

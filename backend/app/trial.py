@@ -98,12 +98,15 @@ def _bounds(region: Region) -> dict[str, dict[str, list[float]]]:
     return {structure_id: {"min": mesh.bounds[0].tolist(), "max": mesh.bounds[1].tolist()} for structure_id, mesh in region.shapes.meshes.items()}
 
 
-def try_animation(code: str, seconds: Sequence[float], region: Region, notes: Sequence[Sequence[str]] | None = None) -> list[str] | None:
+def try_animation(
+    code: str, seconds: Sequence[float], region: Region, notes: Sequence[Sequence[str]] | None = None, skills: Sequence[dict[str, str]] = ()
+) -> list[str] | None:
     """Run an animation's code through every step. Returns what is wrong with it, or None if it could not be tried.
 
     With `notes`, each step's statements, a step that shows none of the structures its notes name is logged.
+    `skills` is the saved skills the code may call, each {"name", "code"} (app/skills.py).
     """
-    result = run_trial(code, seconds, region)
+    result = run_trial(code, seconds, region, skills)
     if result is None:
         return None
     if notes is not None:
@@ -116,7 +119,7 @@ def try_animation(code: str, seconds: Sequence[float], region: Region, notes: Se
     return result.problems
 
 
-def run_trial(code: str, seconds: Sequence[float], region: Region) -> TrialResult | None:
+def run_trial(code: str, seconds: Sequence[float], region: Region, skills: Sequence[dict[str, str]] = ()) -> TrialResult | None:
     """Run an animation's code through every step: what is wrong with it and what each step showed, or None if it could not be tried."""
     node = shutil.which("node")
     if node is None:
@@ -125,7 +128,7 @@ def run_trial(code: str, seconds: Sequence[float], region: Region) -> TrialResul
     if not (FRONTEND / "node_modules" / "vite").is_dir():
         log.warning("frontend/node_modules is missing, so the animation was not tried before it was sent. Run `npm install` in frontend/.")
         return None
-    trial = json.dumps({"code": code, "steps": len(seconds), "seconds": list(seconds), "bounds": _bounds(region)})
+    trial = json.dumps({"code": code, "steps": len(seconds), "seconds": list(seconds), "bounds": _bounds(region), "skills": [dict(skill) for skill in skills]})
     try:
         ran = subprocess.run([node, str(SCRIPT)], input=trial, capture_output=True, text=True, encoding="utf-8", cwd=FRONTEND, timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:

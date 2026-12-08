@@ -73,7 +73,40 @@ cd backend
 python -m scripts.try_animation "Watch: blood through the left side of the heart" "Follow blood from the pulmonary veins to the aorta."
 ```
 
-The tests never call Claude: they replay scripted replies (`backend/tests/test_agent.py`).
+To see the agent save a skill from one animation and call it in the next (`backend/app/skills.py`), build two related animations with `--arm skills`. Each prints the skills on file before and after, what it reused and what it added; the second should reuse what the first saved. Each costs about as much as any other animation.
+
+```bash
+cd backend
+python -m scripts.try_animation --arm skills "Watch: blood through the left side of the heart" "Follow blood from the pulmonary veins to the aorta."
+python -m scripts.try_animation --arm skills "Watch: blood through the right side of the heart" "Follow blood from the venae cavae to the lungs."
+```
+
+Then, free:
+
+```bash
+python -m scripts.skills            # the skills on file: inputs, what each does, how often used and failed
+python -m scripts.skills log        # every animation: the library before, each hand-in, what failed, what was saved, what was reused
+python -m scripts.skills summary    # one line per animation: on file, reused, added, hand-ins, tokens, cost
+python -m scripts.skills show <name>
+```
+
+A skill that passes its checks is saved and offered to the next animation at once; nobody approves it. Nobody retires one either: a skill gets a strike when it throws in a student's browser, or throws in a trial and the agent finishes the animation without it, and at two strikes (`SKILL_RETIRE_AFTER` in `.env`; 0 for never) it is no longer offered. A throw the agent cures by calling the skill differently is counted as a failure but is no strike. `retire` and `remove` take one out by hand while developing, and `reset --yes` empties the library, keeping a copy. The skills and the log live in `data/skills/`, which is not committed. To play an animation built this way in the app, free, give `try_animation` an `--out` file and serve it in place of the sample: `python -m scripts.serve_session <file>`, then start any session. `ANIMATION_SKILLS=true` in `.env` turns the same thing on for sessions in the app; the backend's terminal then shows each line of the log as it happens, starting `skills |`.
+
+To measure whether saved skills help, the animation evaluation has a `skills` arm beside `kit` and `raw` (`backend/evaluation/animations.py`). It trains a library on eight animations of its own, then builds the test topics from copies of it, and uses neither `data/skills/` nor `ANIMATION_SKILLS`. Without `--allow-spend` each of these only says what it would build and about what that costs:
+
+```bash
+python -m evaluation.animations --arms raw skills --pilot            # 2 training animations, then 1 topic twice in each arm
+python -m evaluation.animations --arms kit raw skills --repeats 2    # 8 training animations, then 6 topics twice in each arm
+python -m evaluation.animations --train-only                         # the training alone
+python -m evaluation.animations --arms raw skills --library ../data/eval_runs/animations-<when>/library   # test a library trained before
+python -m evaluation.animations --arms raw skills --library ../data/eval_runs/animations-<when>/library --grow   # the same, with the library growing through the test
+```
+
+Without `--grow` every test build has its own copy of the trained library, so the builds can be compared one with another. With it the library grows as it would in use: within a repeat each build begins with what the builds before it saved, each repeat begins again from the trained library, and every second repeat takes the topics last to first. `--start-empty` (in place of `--library`) leaves the training out, so the skills arm begins with no skills, as a tutor new to the job would: `python -m evaluation.animations --arms raw skills --repeats 2 --start-empty --grow`. The training run of 2026-12-07 is kept whole in `data/trained_libraries/2026-12-07/` (not committed), and `--library ../data/trained_libraries/2026-12-07/library` tests with it.
+
+The run's folder holds `library/` (the trained skills and the log of the training; `python -m scripts.skills --dir <folder>/library log` reads it), `copies/` (the library and log of each test build) and a session for every finished animation, training ones included, which `scripts.serve_session` plays. Every run of this evaluation also writes `claude.jsonl`: each request to Claude and its reply, whole (instructions, conversation, tools, reasoning, tool calls, tokens used), one line each with the topic, arm and repeat it was for. It is a record to read, not a cache to answer from: a repeat answered from the first build's replies would not be a second build.
+
+The tests never call Claude: they replay scripted replies (`backend/tests/test_agent.py`, `backend/tests/test_skills.py`), and they never read or write `data/skills/`.
 
 When the agent writes an animation, the backend tries its code out before the student gets it, by running `node frontend/scripts/try-animation.mjs`. So the backend's machine needs Node and `npm install` in `frontend/`, even if someone else runs the frontend. Without them the backend still works: it logs a warning, skips the trial, and the tests in `backend/tests/test_trial.py` are skipped.
 

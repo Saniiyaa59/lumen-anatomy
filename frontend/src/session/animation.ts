@@ -6,6 +6,7 @@ import { COMPARE_COLOR, DAMAGE_COLOR, HIGHLIGHT_COLOR, LOST_COLOR, OXYGEN_POOR_G
 import type { StructureBounds } from "../viewer/controller.ts";
 import { MAX_CODE_CHARS, SIDES, type Side } from "./format.ts";
 import { makeKit } from "./kit.ts";
+import { makeSkills, type SkillSource } from "./skills.ts";
 
 /*
  * Running an animation that arrives as JavaScript source: a `code_animation` part.
@@ -192,7 +193,16 @@ export class AnimationRun {
    * Compile the code, run its setup, and begin a step. A mistake in the code is not thrown:
    * it is kept in `error` and reported through `onError`, and the model is left as it was.
    */
-  constructor(code: string, host: AnimationHost, layer: THREE.Group, onError: (message: string) => void = () => undefined, steps = 1, step = 0) {
+  constructor(
+    code: string,
+    host: AnimationHost,
+    layer: THREE.Group,
+    onError: (message: string) => void = () => undefined,
+    steps = 1,
+    step = 0,
+    /** The saved skills the code may call as `skills.<name>`, which the part carries (./skills.ts). */
+    skills: readonly SkillSource[] = [],
+  ) {
     this.host = host;
     this.layer = layer;
     this.known = new Set(host.structureIds);
@@ -201,9 +211,9 @@ export class AnimationRun {
     try {
       if (code.length > MAX_CODE_CHARS) throw new Error(`the code is ${code.length} characters long; the most allowed is ${MAX_CODE_CHARS}`);
       // The code runs one function further in, so that a name of its own such as `top` or `history` hides a blocked one instead of clashing with it.
-      const build = new Function("lumen", "THREE", "kit", ...BLOCKED, `"use strict";\nreturn (() => {\n${code}\n})();`);
+      const build = new Function("lumen", "THREE", "kit", "skills", ...BLOCKED, `"use strict";\nreturn (() => {\n${code}\n})();`);
       const lumen = this.api(layer);
-      const made: unknown = build(lumen, THREE, makeKit(lumen, centerlines));
+      const made: unknown = build(lumen, THREE, makeKit(lumen, centerlines), makeSkills(skills, lumen, BLOCKED));
       const hooks = typeof made === "function" ? { update: made } : ((made ?? {}) as { update?: unknown; enter?: unknown });
       if (typeof hooks.update !== "function" && typeof hooks.enter !== "function") {
         throw new Error("the code must return the function to call on every frame, return (t, dt) => { ... }, or an object with `enter(step)`, `update(t, dt)` or both");

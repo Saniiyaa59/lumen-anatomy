@@ -23,6 +23,14 @@ class Settings(BaseSettings):
     # Whether the agent is taught `kit`, the tested helpers for code animations (app/animation_guide.py).
     # Off gives it the guide from before them, with `lumen` alone, to compare the two (evaluation/animations.py).
     animation_kit: bool = True
+    # Whether the agent keeps and reuses skills: functions it wrote for one code animation and saved for the next
+    # (app/skills.py). With it on, the agent is not taught `kit`, whatever ANIMATION_KIT says: it builds its own.
+    animation_skills: bool = False
+    # How many strikes retire a saved skill, with nobody's say-so (app/skills.py). A strike is a failure the skill
+    # is to blame for: it threw in a student's browser, or the agent gave up calling it. 0 never retires one.
+    skill_retire_after: int = 2
+    # Where the skills and the log of what happened to them are kept.
+    skills_dir: Path = REPO_ROOT / "data" / "skills"
 
     # Where study sessions are saved, so they survive a restart, and how many days an untouched one is kept.
     sessions_db: Path = REPO_ROOT / "data" / "lumen.db"

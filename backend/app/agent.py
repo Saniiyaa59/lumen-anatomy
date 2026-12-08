@@ -18,6 +18,7 @@ When a part fails a check, Claude is told exactly which field and why, and
 tries again. After a few failures the part is given up on.
 """
 
+import json
 import logging
 import random
 import re
@@ -29,7 +30,10 @@ from typing import Any, Callable, Literal, Sequence
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app import measure, notes
-from app.agent_tools import ANSWER_STUDENT_TOOL, ASK_STUDENT_TOOL, DECIDE_TOOL, LOOKUP_TOOLS, MAX_ASK_OPTIONS, MUST_SEE, SUBMIT_PART_TOOLS, SUBMIT_PLAN_TOOL, SUBMIT_SUMMARY_TOOL, run_lookup
+from app.agent_tools import (
+    ANSWER_STUDENT_TOOL, ASK_STUDENT_TOOL, DECIDE_TOOL, LOOKUP_TOOLS, MAX_ASK_OPTIONS, MUST_SEE, READ_SKILL_TOOL, SUBMIT_ANIMATION_WITH_SKILLS_TOOL,
+    SUBMIT_PART_TOOLS, SUBMIT_PLAN_TOOL, SUBMIT_SUMMARY_TOOL, run_lookup,
+)  # fmt: skip
 from app.animation_guide import MAX_AGENT_CODE_CHARS
 from app.animation_guide import guide as animation_guide
 from app.articles import Articles
@@ -39,6 +43,7 @@ from app.progress import Progress, describe_lookup
 from app.region import Region
 from app.session_check import check_part
 from app.session_schemas import ChoiceAnswer, ClickAnswer, ClickCase, CodeAnimation, DamageSlider, Demonstration, MultipleChoice, Part, PartKind, Pulse, Scope, SessionLength, SessionMode, Source, Statement, StudentAnswer
+from app.skills import MAX_NEW_SKILLS, Skill, SkillLibrary, called, check_new_skill, example_code, get_library, listing, needed, rough_cost
 from app.trial import Trial, forbidden_names, try_animation
 
 # Shown in the terminal the backend runs in, next to uvicorn's own lines.
@@ -57,6 +62,9 @@ MAX_ANIMATIONS = 1  # code animations in one plan: each takes far longer to buil
 # An answer to a question before planning that only says "something else": "Other", "Other (please say)", "None of these".
 _OTHER = re.compile(r"(others?|something else|none of (these|the above))(\s*[(:,.…-].*)?", re.IGNORECASE)
 MAX_NOTEBOOK = 30  # checked quotes kept per session for later work to reuse, newest kept
+EXAMPLE_SECONDS = 3.0  # how long a new skill is run on each of its examples before it is kept
+# A skill named in what a trial reported: the runner starts an error thrown inside one with its name.
+_SKILL_ERROR = re.compile(r"skills\.([A-Za-z_$][\w$]*):")
 
 # How many parts a plan may have, by the session's mode and length: (fewest, most).
 PLAN_SIZES: dict[tuple[str, str], tuple[int, int]] = {
@@ -296,12 +304,47 @@ def _read_parts(parts: Any, make_id: Callable[[int, str], str], most: int = 5) -
     return planned, problems
 
 
+# A lookup of the agent's own, offered for one task beside the usual ones: its tool, and what answers a call (ValueError to refuse).
+OwnLookups = dict[str, tuple[dict[str, Any], Callable[[dict], str]]]
+
+
+@dataclass
+class _SkillBuild:
+    """One animation being built with skills on: what there was to call when it began, and what has happened since."""
+
+    title: str
+    before: list[str]  # the skills on file when it began
+    started: float
+    hand_ins: int = 0
+    sent_back_for_examples: bool = False  # a new skill gets one chance to be fixed after failing an example
+    keep: list[Skill] = field(default_factory=list)  # the new skills of the hand-in being checked that may be saved if it is accepted
+    saved: list[str] = field(default_factory=list)
+    # The skills on file that threw in this build's trials, and whether the last hand-in was one of those times:
+    # what decides, when the build ends, whether a throw is held against the skill (SkillLibrary.strike).
+    threw: set[str] = field(default_factory=set)
+    threw_last: set[str] = field(default_factory=set)
+
+
 class Agent:
-    def __init__(self, llm: LLM, region: Region, articles: Articles, usage: Usage | None = None, trial: Trial = try_animation, animation_kit: bool | None = None):
+    def __init__(
+        self,
+        llm: LLM,
+        region: Region,
+        articles: Articles,
+        usage: Usage | None = None,
+        trial: Trial = try_animation,
+        animation_kit: bool | None = None,
+        skills: SkillLibrary | bool | None = None,
+    ):
         self.llm = llm
-        # Whether it is taught `kit` for code animations; the setting's value if not given.
-        self.animation_kit = settings.animation_kit if animation_kit is None else animation_kit
-        self.animation_guide = animation_guide(self.animation_kit)
+        # The skills it has saved from earlier animations and may add to (app/skills.py), or None when that is off.
+        # `skills` is a library to use, True for the one in the settings, False for none; the `animation_skills` setting if not given.
+        wanted = settings.animation_skills if skills is None else skills
+        self.skills: SkillLibrary | None = wanted if isinstance(wanted, SkillLibrary) else get_library() if wanted else None
+        # Whether it is taught `kit` for code animations; the setting's value if not given. Never with skills: there it builds its own.
+        self.animation_kit = False if self.skills is not None else settings.animation_kit if animation_kit is None else animation_kit
+        self.animation_guide = animation_guide(self.animation_kit, skills=self.skills is not None)
+        self._skill_builds: dict[str, _SkillBuild] = {}  # by part id, while each is built
         self.region = region
         self.articles = articles
         self.trial = trial  # runs an animation's code before it is accepted; tests pass a stand-in
@@ -367,6 +410,7 @@ class Agent:
         stage: str | None = None,
         brief: "Brief | None" = None,
         doing: str | None = None,
+        lookups: OwnLookups | None = None,
     ) -> Any:
         """Let Claude work on a task with the lookup tools until what it hands in is accepted.
 
@@ -374,11 +418,12 @@ class Agent:
         stays last in the tool list. `stage` names the task in the timings (the
         hand-in tool's name if not given). `brief` gives the lookups the student's notes.
         `doing` says what the work is, for the student while they wait (see app/progress.py).
+        `lookups` adds lookups of this task's own to the usual ones.
         """
         stage = stage or hand_in["name"]
         self.progress.begin(stage, doing or "Thinking")
         try:
-            return self._work_on(task, hand_in, accept, also, stage, brief)
+            return self._work_on(task, hand_in, accept, also, stage, brief, lookups or {})
         finally:
             self.progress.end(stage)
 
@@ -390,10 +435,11 @@ class Agent:
         also: Sequence[tuple[dict[str, Any], Callable[[dict], Any]]],
         stage: str,
         brief: "Brief | None",
+        own: OwnLookups,
     ) -> Any:
         """The loop behind _work: ask, run lookups, check hand-ins, until one is accepted."""
         accepts = {hand_in["name"]: accept, **{tool["name"]: check for tool, check in also}}
-        tools = [*LOOKUP_TOOLS, *(tool for tool, _ in also), hand_in]
+        tools = [*LOOKUP_TOOLS, *(tool for tool, _ in own.values()), *(tool for tool, _ in also), hand_in]
         finish = " or ".join(accepts)
         messages: list[dict] = [{"role": "user", "content": task}]
         problems = ["nothing was handed in"]
@@ -436,9 +482,13 @@ class Agent:
                         return accepted
                 else:
                     lookups.append(call.name)
-                    self.progress.step(stage, describe_lookup(call.name, call.input, self.region, self.articles))
                     try:
-                        content = run_lookup(call.name, call.input, self.region, self.articles, brief.pages if brief else [])
+                        if call.name in own:
+                            self.progress.step(stage, "Reading something saved from an earlier animation")
+                            content = own[call.name][1](call.input)
+                        else:
+                            self.progress.step(stage, describe_lookup(call.name, call.input, self.region, self.articles))
+                            content = run_lookup(call.name, call.input, self.region, self.articles, brief.pages if brief else [])
                     except (ValueError, TypeError) as error:
                         content, failed = str(error), True
                 results.append({"type": "tool_result", "tool_use_id": call.id, "content": content, **({"is_error": True} if failed else {})})
@@ -641,7 +691,197 @@ class Agent:
         )
         if item.kind == "code_animation":
             task += f"\n\n{self.animation_guide}"
+            if self.skills is not None:
+                return self._build_with_skills(brief, item, task, self.skills)
         return self._work(task, SUBMIT_PART_TOOLS[item.kind], lambda raw: self._accept_part(brief, item, raw), stage=f"part {item.part_id}", brief=brief, doing=f"Building “{item.title}”")
+
+    def _build_with_skills(self, brief: Brief, item: PlannedPart, task: str, library: SkillLibrary) -> Part:
+        """Build a code animation that may call the skills on file and hand new ones in, writing down what happens (app/skills.py)."""
+        on_file = library.active()
+        state = _SkillBuild(title=item.title, before=[skill.name for skill in on_file], started=time.monotonic())
+        self._skill_builds[item.part_id] = state
+        stage = f"part {item.part_id}"
+        library.record("build_started", part=item.part_id, title=item.title, library=state.before)
+
+        def read(args: dict) -> str:
+            name = str(args.get("name", "")).strip().removeprefix("skills.")
+            skill = library.get(name)
+            if skill is None or skill.status != "active":
+                raise ValueError(f"{name!r} is not one of your skills. They are: {', '.join(s.name for s in library.active()) or 'none yet'}.")
+            library.record("skill_read", part=item.part_id, skill=skill.name)
+            return json.dumps({"name": skill.name, "inputs": skill.inputs, "description": skill.description, "code": skill.code, "tried_on": skill.examples, "written_for": skill.made_for})
+
+        def accept(raw: dict) -> Part:
+            state.hand_ins += 1
+            state.keep = []
+            new = [str(entry.get("name", "?")) for entry in raw.get("new_skills") or [] if isinstance(entry, dict)] if isinstance(raw.get("new_skills"), list) else []
+            # What was handed in, kept in the log whole: a skill that is sent back or dropped is written down nowhere else.
+            handed = {"code": str(raw.get("code") or ""), "handed_in_skills": raw.get("new_skills") if isinstance(raw.get("new_skills"), list) else []}
+            try:
+                part = self._accept_part(brief, item, raw)
+            except _Rejected as rejected:
+                asked = called(str(raw.get("code") or ""))  # every skill the code names, on file or handed in with it or neither
+                library.record("hand_in", part=item.part_id, number=state.hand_ins, accepted=False, called=asked, new=new, problems=[problem[:600] for problem in rejected.problems], **handed)
+                state.threw_last = self._count_skill_failures(library, item, rejected.problems, state.before)
+                state.threw |= state.threw_last
+                raise
+            state.threw_last = set()
+            assert isinstance(part, CodeAnimation)
+            names = [skill.name for skill in part.skills]
+            library.record("hand_in", part=item.part_id, number=state.hand_ins, accepted=True, called=names, new=new, problems=[], **handed)
+            for skill in state.keep:
+                skill.made_for, skill.made_at = item.title, time.strftime("%Y-%m-%dT%H:%M:%S")
+                try:
+                    library.add(skill)
+                except ValueError as taken:  # another animation, built at the same time, saved one by that name first
+                    library.record("skill_dropped", part=item.part_id, skill=skill.name, why=str(taken))
+                    continue
+                state.saved.append(skill.name)
+                library.record("skill_saved", part=item.part_id, skill=skill.name, inputs=skill.inputs, description=skill.description, status=skill.status, examples=skill.examples)
+            library.count(names, "uses")
+            return part
+
+        def finished(part: CodeAnimation | None, error: str | None) -> None:
+            timings = [timing for timing in self.usage.snapshot()["timings"] if timing.get("stage") == stage]
+            names = [skill.name for skill in part.skills] if part else []
+            # A throw is held against a skill only on evidence that the skill was at fault. One the agent cured by
+            # calling it differently, so that the accepted animation still calls it, was a wrong input and is let go.
+            if part is not None:
+                for name in sorted(state.threw - set(names)):
+                    library.strike(name, "it threw in a trial, and the animation was finished without it", part=item.part_id)
+            else:
+                for name in sorted(state.threw_last):
+                    library.strike(name, "it threw in a trial, and the animation was given up on with it still throwing", part=item.part_id)
+            library.record(
+                "build_finished", part=item.part_id, title=item.title, ok=part is not None, error=error, hand_ins=state.hand_ins,
+                seconds=round(time.monotonic() - state.started), requests=len(timings),
+                output_tokens=sum(timing["output_tokens"] for timing in timings), input_tokens=sum(timing["input_tokens"] for timing in timings), cost=rough_cost(timings),
+                code_chars=len(part.code) if part else 0, skill_chars=sum(len(skill.code) for skill in part.skills) if part else 0,
+                reused=[name for name in names if name in state.before], saved=state.saved,
+                library_before=state.before, library_after=[skill.name for skill in library.active()],
+            )  # fmt: skip
+
+        try:
+            part = self._work(
+                f"{task}\n\n{listing(on_file)}",
+                SUBMIT_ANIMATION_WITH_SKILLS_TOOL,
+                accept,
+                stage=stage,
+                brief=brief,
+                doing=f"Building “{item.title}”",
+                lookups={READ_SKILL_TOOL["name"]: (READ_SKILL_TOOL, read)},
+            )
+        except (AgentError, LLMError) as error:
+            finished(None, str(error)[:600])
+            raise
+        finally:
+            self._skill_builds.pop(item.part_id, None)
+        finished(part, None)
+        return part
+
+    def _count_skill_failures(self, library: SkillLibrary, item: PlannedPart, problems: list[str], on_file: list[str]) -> set[str]:
+        """Write down each skill that a trial's report names as having thrown, and count it against those on file. Returns those."""
+        failed: dict[str, str] = {}
+        for problem in problems:
+            names = _SKILL_ERROR.findall(problem)
+            if names:  # a skill called by another is named last, and is the one that threw
+                failed.setdefault(names[-1], problem)
+        for name, problem in failed.items():
+            where = "on one of its examples" if ".examples[" in problem else "in the animation"
+            library.record("skill_failed", part=item.part_id, skill=name, where=where, error=problem[:600], on_file=name in on_file)
+        kept = {name for name in failed if name in on_file}
+        library.count(kept, "failures")
+        return kept
+
+    def _browser_failure(self, library: SkillLibrary, part: CodeAnimation, error: str) -> Skill | None:
+        """Write down that an animation stopped in a student's browser, and hold it against the saved skill it stopped in, if any.
+
+        A skill is blamed only on evidence: the error names it (frontend/src/session/skills.ts puts the name on
+        whatever a skill throws) and the part carries that skill with the code that is on file. The animation and
+        its inputs had passed the trial, so a throw inside the skill is the skill's. Any other error is written
+        down against the animation alone. Returns the skill if this retired it.
+        """
+        names = _SKILL_ERROR.findall(error)
+        carried = {skill.name: skill.code for skill in part.skills}
+        named = names[-1] if names and names[-1] in carried else None  # a skill called by another is named last, and is the one that threw
+        kept = library.get(named) if named else None
+        saved = kept is not None and kept.status == "active" and kept.code == carried[named]
+        library.record("browser_error", part=part.id, title=part.title, error=error.strip()[:600], blamed=named if saved else None, called=list(carried))
+        if named is None:
+            return None
+        library.record("skill_failed", part=part.id, skill=named, where="in a student's browser", error=error.strip()[:600], on_file=saved)
+        if not saved:  # the animation's own: one that was never kept, or the one on file by that name is another
+            return None
+        library.count([named], "failures")
+        struck = library.strike(named, "it threw in a student's browser, after passing its trial", part=part.id)
+        return struck if struck is not None and struck.status == "retired" else None
+
+    def _attach_skills(self, draft: dict[str, Any], new: Any, problems: list[str]) -> list[Skill]:
+        """Read the new skills handed in with an animation, and give the part the code of every skill its code needs.
+
+        Returns the new skills that passed the checks that can be made by reading them. Problems are added to `problems`.
+        """
+        assert self.skills is not None
+        on_file = self.skills.all()
+        entries = new if isinstance(new, list) else []
+        if new is not None and not isinstance(new, list):
+            problems.append("part.new_skills: must be a list of skills, or left out")
+        if len(entries) > MAX_NEW_SKILLS:
+            problems.append(f"part.new_skills: there are {len(entries)}; hand in at most {MAX_NEW_SKILLS} at once, the ones a later animation is most likely to call")
+        proposed: list[Skill] = []
+        for index, entry in enumerate(entries[:MAX_NEW_SKILLS]):
+            skill, wrong = check_new_skill(entry, f"part.new_skills[{index}]", self.region, [*(kept.name for kept in on_file), *(other.name for other in proposed)])
+            problems += wrong
+            if skill is not None:
+                proposed.append(skill)
+        sources = {kept.name: kept.code for kept in on_file if kept.status == "active"} | {skill.name: skill.code for skill in proposed}
+        found, unknown = needed(draft["code"] if isinstance(draft.get("code"), str) else "", sources)
+        # A skill that failed its checks above is reported there; saying it is unknown too would only confuse.
+        handed_in = {str(entry.get("name")) for entry in entries if isinstance(entry, dict)}
+        unknown = [name for name in unknown if name not in handed_in]
+        if unknown:
+            problems.append(
+                f"part.code: calls {', '.join('skills.' + name for name in unknown)}, and there is no such skill. "
+                f"Your skills are: {', '.join(name for name in sources) or 'none yet'}. Hand a new one in under new_skills, or write it out with lumen."
+            )
+        problems += [
+            f"part.new_skills[{index}]: the animation's code never calls skills.{skill.name}. A skill is kept from an animation that uses it: call it, or leave it out."
+            for index, skill in enumerate(proposed)
+            if skill.name not in found
+        ]
+        draft["skills"] = [{"name": name, "code": sources[name]} for name in found]
+        return proposed
+
+    def _try_examples(self, item: PlannedPart, proposed: list[Skill]) -> list[str]:
+        """Run each new skill on the other inputs the agent gave for it. Returns what to send back.
+
+        A skill that fails is sent back once. If one fails again, it is left out of the
+        library and the animation, which ran with it, is let through.
+        """
+        assert self.skills is not None
+        state = self._skill_builds.get(item.part_id)
+        sources = {kept.name: kept.code for kept in self.skills.active()} | {skill.name: skill.code for skill in proposed}
+        failed: dict[str, list[str]] = {}
+        for index, skill in enumerate(proposed):
+            for number, example in enumerate(skill.examples):
+                code = example_code(skill, example)
+                names, _ = needed(code, sources)
+                found = self.trial(code, [EXAMPLE_SECONDS], self.region, skills=[{"name": name, "code": sources[name]} for name in names])
+                # None: it could not be tried here (no Node), and is kept untried, as an animation is.
+                failed.setdefault(skill.name, []).extend(f"part.new_skills[{index}].examples[{number}], skills.{skill.name}({example}): {problem}" for problem in found or [])
+        failed = {name: problems for name, problems in failed.items() if problems}
+        if state is None:  # a repair: nothing is saved from one
+            return []
+        if failed and not state.sent_back_for_examples:
+            state.sent_back_for_examples = True
+            return [problem for problems in failed.values() for problem in problems] + [
+                "The animation itself ran. Fix the skills above so they work on these inputs too, or leave out of new_skills any that only this animation can use, and hand it all in again."
+            ]
+        for name, problems in failed.items():
+            self.skills.record("skill_failed", part=item.part_id, skill=name, where="on one of its examples", error=problems[0][:600], on_file=False)
+            self.skills.record("skill_dropped", part=item.part_id, skill=name, why="it failed on its examples a second time; the animation that uses it ran, so that was let through")
+        state.keep = [skill for skill in proposed if skill.name not in failed]
+        return []
 
     def repair(self, brief: Brief, part: CodeAnimation, error: str) -> CodeAnimation:
         """Rewrite an animation whose code stopped in the student's browser. Raises AgentError if no fix passed the checks.
@@ -651,13 +891,25 @@ class Agent:
         """
         item = PlannedPart(part.id, part.title, "code_animation", "")
         steps = "\n".join(f"{index}. {step.title} ({step.seconds:g} s)" for index, step in enumerate(part.steps))
+        # With skills on, the mistake may be inside one the code calls: their code is shown too, and the skills it may call instead.
+        # Nothing is saved from a repair, so a skill at fault is worked around here, not rewritten. The library is told
+        # of the failure first, so that a skill this retires is already gone from the list the agent is shown.
+        retired = self._browser_failure(self.skills, part, error) if self.skills is not None else None
+        carried = "".join(f"\n\n`skills.{skill.name}`, which it calls:\n\n```js\n{skill.code}\n```" for skill in part.skills)
+        on_file = (
+            f"\n\n{listing(self.skills.active())}\n\nThis is a repair: no skill is saved or changed by it, so leave new_skills out. "
+            "If the mistake is inside a skill, stop calling that skill and write what it did with `lumen`."
+            + (f" `skills.{retired.name}` has failed too often and can no longer be called: write what it did with `lumen`." if retired else "")
+            if self.skills is not None
+            else ""
+        )
         task = (
             f"{self._background(brief)}\n\n"
             f'The animation you built for the part "{part.title}" stopped when the student\'s browser ran it. The browser said:\n\n{error.strip()[:1000]}\n\n'
-            f"Its steps, counted from 0 as the code counts them:\n{steps}\n\nIts code:\n\n```js\n{part.code}\n```\n\n"
+            f"Its steps, counted from 0 as the code counts them:\n{steps}\n\nIts code:\n\n```js\n{part.code}\n```{carried}\n\n"
             "Find the mistake, fix it, and hand the whole part in again with submit_code_animation: the code, and its steps and statements, "
             "which may stay as they were (give each statement its source again). Leave view.side out.\n\n"
-            f"{self.animation_guide}"
+            f"{self.animation_guide}{on_file}"
         )
         fixed = self._work(task, SUBMIT_PART_TOOLS["code_animation"], lambda raw: self._accept_part(brief, item, raw), stage=f"repair {part.id}", brief=brief, doing=f"Fixing the animation in “{part.title}”")
         assert isinstance(fixed, CodeAnimation)
@@ -765,6 +1017,10 @@ class Agent:
         draft = self._with_sources(brief, raw, "part", problems, found)
         # The title is the one the student already saw in the plan, whatever the agent calls the part now.
         draft.update(id=item.part_id, kind=item.kind, title=item.title)
+        new_skills = draft.pop("new_skills", None)  # not part of the part: checked and saved apart
+        proposed: list[Skill] = []
+        if item.kind == "code_animation" and self.skills is not None:
+            proposed = self._attach_skills(draft, new_skills, problems)
         draft.setdefault("statements", [])  # a case tells its story in its own fields
         if isinstance(draft.get("view"), dict):
             draft["view"].setdefault("side", None)  # left out: the code chooses it below
@@ -796,6 +1052,8 @@ class Agent:
         if isinstance(part, CodeAnimation) and not problems:
             # Only code that passed everything else is run: a trial takes a second or so.
             problems += self._try_code(part)
+            if proposed and not problems:
+                problems += self._try_examples(item, proposed)
         if isinstance(part, (Demonstration, Pulse, DamageSlider)) and not MIN_TEACHING_STATEMENTS <= len(part.statements) <= MAX_TEACHING_STATEMENTS:
             problems.append(
                 f"part.statements: there are {len(part.statements)}; give {MIN_TEACHING_STATEMENTS} to {MAX_TEACHING_STATEMENTS}. "
@@ -818,13 +1076,15 @@ class Agent:
         named = forbidden_names(part.code)
         if named:
             return [
-                f"part.code: uses {', '.join(named)}, which an animation may not. Only {'`kit`, ' if self.animation_kit else ''}`lumen`, `THREE` and plain JavaScript are there; keep time with `t`, `dt` and `lumen.stepTime`. "
+                f"part.code: uses {', '.join(named)}, which an animation may not. Only {'`kit`, ' if self.animation_kit else '`skills`, ' if self.skills is not None else ''}`lumen`, `THREE` and plain JavaScript are there; keep time with `t`, `dt` and `lumen.stepTime`. "
                 "If it is a name of your own, call it something else."
             ]
         for stage in (f"part {part.id}", f"repair {part.id}"):
             self.progress.step(stage, "Trying the animation out, step by step")
         # The notes go along for the log only: a step whose notes name structures it doesn't show is logged, not sent back.
-        found = self.trial(part.code, [step.seconds for step in part.steps], self.region, notes=[[statement.text for statement in step.statements] for step in part.steps])
+        # The skills go along only when there are some, so a stand-in for the trial that knows nothing of them still works.
+        skills = {"skills": [skill.model_dump() for skill in part.skills]} if part.skills else {}
+        found = self.trial(part.code, [step.seconds for step in part.steps], self.region, notes=[[statement.text for statement in step.statements] for step in part.steps], **skills)
         # None: it could not be tried here (no Node). The browser will report a mistake, and `repair` gets one go at it.
         return [f"part.code: {problem}" for problem in found or []]
 
