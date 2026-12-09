@@ -227,15 +227,18 @@ class AgentTutor:
         last = self.brief.built[-1] if self.brief.built else None
         # After a case or question the student got wrong, the agent may put one extra part before the rest.
         if isinstance(last, (ClickCase, MultipleChoice)) and last.id not in self.replanned:
-            self.replanned.add(last.id)
             tries = [answer for answer in answers if answer.part_id == last.id]
             started = self.deciding.pop(last.id, None)
+            # A decision that fails (the connection to Claude dropped, say) raises here and the
+            # part is not marked as decided, so the student's next press of Next decides again
+            # instead of skipping straight past what they got wrong.
             if started is not None:
                 decided = started.result()
             elif any(not answer.correct for answer in tries) and self._may_add_after(last):
                 decided = self._decide_and_build(last, tries)
             else:
                 decided = None
+            self.replanned.add(last.id)
             if decided is not None:
                 extra, built = decided
                 self.brief.plan.insert(given, extra)

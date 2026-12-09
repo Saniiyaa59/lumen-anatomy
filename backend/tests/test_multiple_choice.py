@@ -287,6 +287,34 @@ def test_a_wrong_pick_on_the_plans_last_part_can_still_get_an_extra_part_before_
     assert tutor.next_part(picks(1, 0)) is None
 
 
+def test_a_decision_that_fails_is_made_again_on_the_next_press_instead_of_skipping_to_the_summary():
+    question, _ = build(choice_draft())
+    extra = {"title": "Where the right coronary artery runs", "kind": "demonstration", "intent": "Show its course."}
+    agent, _ = agent_with(
+        decide_next=[reply(call("decide_next", action="insert", reason="Mixed up left and right.", part=extra))],
+        submit_demonstration=[reply(call("submit_demonstration", **demo_draft()))],
+    )
+    tutor = sessions.AgentTutor(agent, Brief(request="x", plan=[NAME_IT], built=[question]))
+    decide = agent.decide
+    calls = []
+
+    def drops_first(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise ConnectionResetError("[WinError 10054] An existing connection was forcibly closed by the remote host")
+        return decide(*args)
+
+    agent.decide = drops_first
+    tutor.answered(picks(1, 2))  # two wrong picks: the browser shows the answer, and the decision starts
+    with pytest.raises(ConnectionResetError):
+        tutor.next_part(picks(1, 2))
+    assert NAME_IT.part_id not in tutor.replanned
+
+    added = tutor.next_part(picks(1, 2))  # Next pressed again
+    assert len(calls) == 2 and added.title == extra["title"]
+    assert tutor.next_part(picks(1, 2)) is None  # and only then the summary
+
+
 def test_the_options_are_shuffled_with_all_of_the_above_kept_last():
     question, _ = build(choice_draft())
     every = question.options[1].model_copy(update={"text": "All of the above"})

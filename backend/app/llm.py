@@ -8,10 +8,16 @@ import json
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import anthropic
+
+try:  # the HTTP library the Anthropic SDK reads replies with: httpx2 from SDK 2.x, httpx before
+    from httpx2 import TransportError
+except ImportError:
+    from httpx import TransportError
 
 from app.config import settings
 
@@ -26,6 +32,10 @@ MAX_TOKENS = 40000
 # Lets the API hand a request it declines for safety reasons to another model
 # instead of failing; a tutor on anatomy should rarely need it.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# A connection dropped partway through a streamed reply (WinError 10054 and the like) is not
+# retried by the SDK, which only retries a request that never got going. Nothing of a cut-off
+# reply is used, so the request is simply sent again, after waiting this many seconds each time.
+STREAM_RETRY_WAITS = (1.0, 3.0)
 
 
 class LLMError(Exception):
@@ -132,17 +142,15 @@ class ClaudeLLM:
         if tools:
             request["tools"] = tools
         try:
-            # Streamed so that a long reply does not hit the time limit of a single read; only the whole message is used.
-            with self.client.beta.messages.stream(**request) as stream:
-                response = stream.get_final_message()
+            response = self._stream(request)
         except anthropic.AuthenticationError:
             raise LLMError("The Anthropic API key was not accepted. Check ANTHROPIC_API_KEY in .env.") from None
         except anthropic.RateLimitError:
             raise LLMError("The Claude API is rate-limiting this key, or its credit has run out. Try again shortly.") from None
         except anthropic.APIStatusError as error:
             raise LLMError(f"The Claude API refused the request ({error.status_code}): {error.message}") from None
-        except anthropic.APIConnectionError:
-            raise LLMError("The Claude API could not be reached. Check the internet connection.") from None
+        except (anthropic.APIConnectionError, TransportError):
+            raise LLMError("The connection to the Claude API kept dropping. Check the internet connection and try again.") from None
         if response.stop_reason == "refusal":
             raise LLMError("Claude declined this request.")
         if response.stop_reason == "max_tokens":
@@ -151,6 +159,20 @@ class ClaudeLLM:
             error.usage = response.usage
             raise error
         return response
+
+    def _stream(self, request: dict[str, Any]) -> Any:
+        """Send one request and read the whole reply, sending it again if the connection drops on the way."""
+        for wait in (*STREAM_RETRY_WAITS, None):
+            try:
+                # Streamed so that a long reply does not hit the time limit of a single read; only the whole message is used.
+                with self.client.beta.messages.stream(**request) as stream:
+                    return stream.get_final_message()
+            except (anthropic.APIConnectionError, TransportError) as error:
+                if wait is None:
+                    raise
+                log.warning("The connection to Claude dropped (%s: %s); asking again in %.0fs.", type(error).__name__, error, wait)
+                time.sleep(wait)
+        raise AssertionError("unreachable")
 
 
 def _sizes(response: Any) -> str:
