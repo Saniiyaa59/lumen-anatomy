@@ -264,6 +264,8 @@ export class SceneController {
   /** Latest cursor position waiting for a hover test on the next frame. */
   private pendingHover: { clientX: number; clientY: number } | null = null;
   private pressStart: { x: number; y: number } | null = null;
+  /** Where the last click was and what it picked, so clicking there again can pick what is behind. */
+  private lastClick: { x: number; y: number; structureId: string } | null = null;
   private lastFrameTime = 0;
   private cameraMove: CameraMove | null = null;
   private disposed = false;
@@ -355,8 +357,18 @@ export class SceneController {
     return this.hitAt(clientX, clientY)?.structureId ?? null;
   }
 
-  /** The structure under a screen point and the exact point hit, or null. */
+  /**
+   * The structure under a screen point and the exact point hit, or null: the first one along
+   * the ray that stands out (see standsOut), so a click goes through see-through walls to what
+   * is inside them as the eye does, or the nearest if none does.
+   */
   hitAt(clientX: number, clientY: number): Hit | null {
+    const hits = this.hitsUnder(clientX, clientY);
+    return this.shownFirst(hits) ?? null;
+  }
+
+  /** Every structure under a screen point, nearest first, each once with where the ray first meets it. */
+  private hitsUnder(clientX: number, clientY: number): Hit[] {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -364,7 +376,28 @@ export class SceneController {
     );
     this.raycaster.setFromCamera(pointer, this.camera);
     this.raycaster.far = Infinity;
-    return this.firstHit();
+    const visible = [...this.visuals.values()].flatMap((visual) => visual.meshes.filter((mesh) => mesh.visible));
+    const hits: Hit[] = [];
+    for (const hit of this.raycaster.intersectObjects(visible, false)) {
+      const structureId = hit.object.userData.structureId as string;
+      if (!hits.some((earlier) => earlier.structureId === structureId)) hits.push({ structureId, point: hit.point });
+    }
+    return hits;
+  }
+
+  /** The first of these hits that stands out, or the nearest if none does. */
+  private shownFirst(hits: readonly Hit[]): Hit | undefined {
+    const faint = this.faint();
+    const standsOut = (id: string) => !faint.has(id) || this.tints.has(id) || this.highlighted.has(id) || this.spotlit.has(id);
+    return hits.find((hit) => standsOut(hit.structureId)) ?? hits[0];
+  }
+
+  /** The structures drawn fainter than FAINT_OPACITY, by being see-through or receded. */
+  private faint(): ReadonlySet<string> {
+    const receded = this.receded();
+    return new Set(
+      [...this.visuals.keys()].filter((id) => Math.min(this.seeThrough.get(id) ?? 1, receded.has(id) ? RECEDED_OPACITY : 1) < FAINT_OPACITY),
+    );
   }
 
   /**
@@ -1076,11 +1109,22 @@ export class SceneController {
       CLICK_SLOP_PX
     )
       return;
-    const hit = this.hitAt(event.clientX, event.clientY);
+    const hits = this.hitsUnder(event.clientX, event.clientY);
+    let hit = this.shownFirst(hits);
+    // Clicking again on the structure just selected there selects the next one behind it, so
+    // whatever is under the pointer can be reached, however see-through things are drawn.
+    const last = this.lastClick;
+    const selected = this.selection.getState().selected;
+    const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    if (!additive && last && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= CLICK_SLOP_PX && selected.length === 1 && selected[0] === last.structureId) {
+      const at = hits.findIndex((candidate) => candidate.structureId === last.structureId);
+      if (at >= 0 && hits.length > 1) hit = hits[(at + 1) % hits.length];
+    }
+    this.lastClick = hit ? { x: event.clientX, y: event.clientY, structureId: hit.structureId } : null;
     const place = hit ? this.placeOf(hit) : undefined;
     if (hit && place && this.onPlaceClick?.(hit.structureId, place)) return;
     // Shift, Cmd or Ctrl adds to the selection, as in most apps.
-    this.selection.click(hit?.structureId ?? null, event.shiftKey || event.metaKey || event.ctrlKey, place);
+    this.selection.click(hit?.structureId ?? null, additive, place);
   };
 
   private readonly onPointerLeave = () => {

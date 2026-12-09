@@ -1691,3 +1691,19 @@ a.source:hover {
 .composer-step-off:hover {
   color: var(--text);
 }
+
+/* Puts the step of the animation back on the message, after it was taken off. */
+.composer-step-on {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.composer-step-on:hover {
+  color: var(--text);
+  text-decoration: underline;
+}

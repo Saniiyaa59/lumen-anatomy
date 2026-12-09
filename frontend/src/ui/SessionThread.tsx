@@ -1,5 +1,5 @@
 import "../session/session.css";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import sampleSession from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import { animationStatus, useAnimationStatus } from "../session/animation.ts";
 import { canRecord, startRecording, transcribe, type Recording } from "../voice/recorder.ts";
@@ -346,7 +346,7 @@ function CaseControls({ part, outcome }: { part: ClickCase; outcome: CaseOutcome
         <div className="thread-feedback" data-verdict={verdict} role="status" ref={feedback} data-speak={`feedback-${part.id}-${outcome.attempts}-${verdict}`}>
           <strong>{verdict === "correct" ? "Correct" : verdict === "revealed" ? "The answer" : "Not quite"}</strong>
           <StatementView statement={outcome.statement} />
-          {done && <p className="thread-hint">The correct stretch is shown in green.</p>}
+          {done && <p className="thread-hint">The correct place is shown in green.</p>}
         </div>
       )}
       {!done && (outcome?.attempts ?? 0) > 0 && (
@@ -824,6 +824,8 @@ function Composer({
     playerStore.setPaused(true);
     pausedFor.current = step.animation.id;
   };
+  // The step's buttons leave the cursor in the box, so the animation doesn't play on from under the question.
+  const keepTyping = (event: ReactMouseEvent) => event.preventDefault();
   const playOnIfNothingTyped = () => {
     const paused = pausedFor.current;
     pausedFor.current = null;
@@ -903,8 +905,15 @@ function Composer({
           <span className="about-pill">
             Step {step.step + 1} of {step.animation.steps.length}: {step.animation.steps[step.step].title}
           </span>
-          <button type="button" className="composer-step-off" aria-label="Ask without this step" title="Ask without this step" onClick={() => setLeftOut(`${step.animation.id}:${step.step}`)}>
+          <button type="button" className="composer-step-off" onMouseDown={keepTyping} aria-label="Ask without this step" title="Ask without this step" onClick={() => setLeftOut(`${step.animation.id}:${step.step}`)}>
             ×
+          </button>
+        </p>
+      )}
+      {step && !withStep && (
+        <p className="composer-about">
+          <button type="button" className="composer-step-on" onMouseDown={keepTyping} title="The tutor is told which step of the animation you are asking from, and what it says" onClick={() => setLeftOut(null)}>
+            + Ask from step {step.step + 1}
           </button>
         </p>
       )}

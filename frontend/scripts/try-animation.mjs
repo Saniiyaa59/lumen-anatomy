@@ -24,6 +24,7 @@ async function readInput() {
 const input = await readInput();
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { module } = await runnerImport(fileURLToPath(new URL("../src/session/trial.ts", import.meta.url)), { root, logLevel: "silent" });
-console.log(RESULT + JSON.stringify(module.runTrial(input)));
-// Vite may leave watchers open; the answer is out, so there is nothing to wait for.
-process.exit(0);
+// Exit only once the line has been written: stdout to a pipe is asynchronous on macOS, so
+// exiting straight after console.log cuts off anything past the pipe's 64 KB buffer. Vite may
+// leave watchers open, so the exit itself is still needed.
+process.stdout.write(RESULT + JSON.stringify(module.runTrial(input)) + "\n", () => process.exit(0));
