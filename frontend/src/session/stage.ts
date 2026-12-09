@@ -166,6 +166,8 @@ export class Stage {
       const shown = outcome?.correct || outcome?.revealed;
       this.controller.paint(shown ? part.answer.regions.map(asStretch) : [], CORRECT_COLOR, LAYERS.answer);
       this.controller.setSpotlight(shown ? part.answer.structures : []);
+      // An answer can be whole structures (a chamber) instead of stretches; they turn green too.
+      this.controller.setTints(new Map(shown ? part.answer.structures.map((id) => [id, CORRECT_COLOR] as const) : []));
       const miss = !shown && outcome?.lastClick?.piece != null && outcome.lastClick.at != null ? outcome.lastClick : null;
       this.controller.paint(
         miss ? [centerlines.stretch(miss.piece!, miss.at! - MISS_HALF, miss.at! + MISS_HALF)] : [],

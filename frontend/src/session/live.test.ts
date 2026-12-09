@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import sample from "../../../assets/fixtures/sessions/coronary_arteries.json";
 import type { ClickPlace } from "../selection/store.ts";
-import { checkPart, checkSession, checkStart, checkSummary, parseSession } from "./format.ts";
+import { checkPart, checkSession, checkStart, checkSummary, parseSession, type CodeAnimation } from "./format.ts";
 import { AnimationStatusStore } from "./animation.ts";
 import { LiveSessions, type SessionApi } from "./live.ts";
 import { caseIsOpen, currentPart, nextNeeds, PlayerStore } from "./player.ts";
@@ -509,7 +509,7 @@ describe("an animation that stops in the browser", () => {
     await live.start("Prepare me", null);
     for (let step = 1; step <= ANIMATION; step++) await live.advance();
     expect(currentPart(player.getState())?.kind).toBe("code_animation");
-    return { player, status, live, repair };
+    return { api, player, status, live, repair };
   }
 
   it("tells the backend what the runner said, swaps in the rewritten part and runs it", async () => {
@@ -525,6 +525,20 @@ describe("an animation that stops in the browser", () => {
     await settle();
     expect(currentPart(player.getState())).toMatchObject({ id: original.id, code: rewritten.code });
     expect(status.getState()).toEqual({ error: null, fixing: false, replays: 1 });
+  });
+
+  it("sends the step of the animation a question is asked from, and keeps it with the message", async () => {
+    const { api, player, live } = await watching();
+    const steps = (original as CodeAnimation).steps;
+    await live.chat("why does it go that way?", [], 1);
+    expect(api.chat).toHaveBeenLastCalledWith("s1", { text: "why does it go that way?", selected: [], part_id: original.id, step: 1 });
+    expect(player.getState().messages.at(-2)).toMatchObject({ from: "student", step: { number: 2, of: steps.length, title: steps[1].title } });
+
+    // Without a step, or with one the animation doesn't have, none goes.
+    await live.chat("and in general?", []);
+    await live.chat("and this?", [], steps.length);
+    for (const call of api.chat.mock.calls.slice(-2)) expect(call[1]).not.toHaveProperty("step");
+    expect(player.getState().messages.at(-2)).not.toHaveProperty("step");
   });
 
   it("asks once: if the rewritten code stops too, the error stays for the student to read", async () => {

@@ -36,7 +36,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import TypeAdapter
 
 from app import learners
-from app.agent import EXTRA_PREFIX, PART_ADAPTER, Agent, AgentError, Brief, ChatAnswer, Checked, NoteFact, PlannedPart, Question, Turn, sources_used
+from app.agent import EXTRA_PREFIX, PART_ADAPTER, Agent, AgentError, Brief, ChatAnswer, Checked, NoteFact, PlannedPart, Question, StepAsked, Turn, sources_used
 from app.articles import get_articles
 from app.config import REPO_ROOT, settings
 from app.llm import ClaudeLLM, LLMError, Usage
@@ -260,10 +260,17 @@ class AgentTutor:
             return part
         return None
 
-    def chat(self, text: str, selected: list[str], part_id: str | None) -> tuple[ChatAnswer, bool]:
-        """Answer the student, and swap in a new rest of the plan if the agent gave one. Returns the answer and whether the plan changed."""
-        on_screen = next((part.title for part in self.brief.built if part.id == part_id), None)
-        answer = self.agent.chat(self.brief, text, selected, on_screen)
+    def chat(self, text: str, selected: list[str], part_id: str | None, step: int | None = None) -> tuple[ChatAnswer, bool]:
+        """Answer the student, and swap in a new rest of the plan if the agent gave one. Returns the answer and whether the plan changed.
+
+        `step` is the step of the code animation on screen that the question is about; a step the part doesn't have is ignored.
+        """
+        part = next((part for part in self.brief.built if part.id == part_id), None)
+        on_step = None
+        if isinstance(part, CodeAnimation) and step is not None and step < len(part.steps):
+            shown = part.steps[step]
+            on_step = StepAsked(number=step + 1, of=len(part.steps), title=shown.title, notes=[statement.text for statement in shown.statements])
+        answer = self.agent.chat(self.brief, text, selected, part.title if part else None, on_step)
         said = " ".join(statement.text for statement in answer.statements)
         self.brief.conversation += [Turn("student", text), Turn("tutor", said)]
         if answer.new_plan is None:
@@ -705,7 +712,7 @@ def chat(session_id: str, body: ChatRequest) -> ChatReply:
         if not isinstance(tutor, AgentTutor):
             raise HTTPException(status_code=409, detail="The tutor is switched off (SESSION_SOURCE is sample), so it can't answer questions.")
         try:
-            answer, changed = tutor.chat(body.text.strip(), body.selected, body.part_id)
+            answer, changed = tutor.chat(body.text.strip(), body.selected, body.part_id, body.step)
         except Exception as error:
             raise _agent_failed(error) from None
         finally:

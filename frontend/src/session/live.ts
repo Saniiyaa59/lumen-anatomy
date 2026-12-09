@@ -127,19 +127,25 @@ export class LiveSessions {
   /**
    * Say something to the tutor mid-session. The answer appears in the thread, and the plan
    * changes if the tutor changed it. Returns the structures the answer points to, for
-   * the caller to select, or an empty list if it failed.
+   * the caller to select, or an empty list if it failed. `step` is the step of the code
+   * animation on screen the student is asking from, counted from 0, or null to ask without
+   * one; it goes with the message only if the part on screen is an animation with that step.
    */
-  async chat(text: string, selected: readonly string[]): Promise<string[]> {
+  async chat(text: string, selected: readonly string[], step: number | null = null): Promise<string[]> {
     const state = this.player.getState();
     const { session, live, runId, pending } = state;
     if (!session || !live || pending) return [];
     const before = state.messages;
     const after = session.parts.length === 0 ? -1 : state.index;
+    const part = currentPart(state);
+    const shown = step !== null && part?.kind === "code_animation" ? part.steps[step] : undefined;
+    const asked = shown && part?.kind === "code_animation" ? { number: step! + 1, of: part.steps.length, title: shown.title } : undefined;
     this.player.setError(null);
-    this.player.setMessages([...before, { from: "student", text, statements: [], after, ...(selected.length > 0 && { about: [...selected] }) }]);
+    this.player.setMessages([...before, { from: "student", text, statements: [], after, ...(selected.length > 0 && { about: [...selected] }), ...(asked && { step: asked }) }]);
     this.player.setPending(true);
     try {
-      const reply = await this.watching(session.session_id, () => this.api.chat(session.session_id, { text, selected, part_id: currentPart(state)?.id ?? null }));
+      const message = { text, selected, part_id: part?.id ?? null, ...(asked && { step: step! }) };
+      const reply = await this.watching(session.session_id, () => this.api.chat(session.session_id, message));
       if (!this.isCurrent(runId)) return [];
       mustFit(checkChatReply(reply), "an answer");
       const { statements, point_to, plan } = reply as ChatReply;

@@ -210,6 +210,16 @@ class Question:
 
 
 @dataclass
+class StepAsked:
+    """The step of a code animation the student asked about: where it is in the animation, and what they read beside it."""
+
+    number: int  # counted from 1
+    of: int
+    title: str
+    notes: list[str]
+
+
+@dataclass
 class ChatAnswer:
     """The agent's answer to something the student said mid-session."""
 
@@ -1250,15 +1260,23 @@ class Agent:
 
     # Talking with the student mid-session
 
-    def chat(self, brief: Brief, text: str, selected: list[str], on_screen: str | None) -> ChatAnswer:
+    def chat(self, brief: Brief, text: str, selected: list[str], on_screen: str | None, on_step: StepAsked | None = None) -> ChatAnswer:
         """Answer what the student said during the session, and change the rest of the plan if that is called for.
 
-        `selected` is what they have selected on the model; `on_screen` the title of the part they are on.
+        `selected` is what they have selected on the model; `on_screen` the title of the part they are on;
+        `on_step` the step of its animation they asked from, when they sent it with the question.
         Does not record the exchange in the brief; the caller does, once it has been accepted.
         """
         context = []
         if on_screen:
             context.append(f'They are on the part "{on_screen}".')
+        if on_step:
+            notes = " ".join(on_step.notes)
+            context.append(
+                f'They are asking from step {on_step.number} of {on_step.of} of its animation, "{on_step.title}". '
+                f"Beside that step they read: {notes} "
+                "If their question is about what the animation is showing (\"why does it go that way\", \"what just happened\"), answer it for this step."
+            )
         if selected:
             context.append("They have selected on the model: " + ", ".join(f"{self.region.name_of(i)} ({i})" for i in selected) + ".")
         task = (
