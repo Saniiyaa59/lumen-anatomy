@@ -131,7 +131,7 @@ export default function App() {
             <svg className="topbar-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
               <path d="M12 20.5s-7.5-4.6-7.5-10.4A4.1 4.1 0 0 1 12 7.6a4.1 4.1 0 0 1 7.5 2.5c0 5.8-7.5 10.4-7.5 10.4z" />
             </svg>
-            Frank
+            Lumen
             <svg className="topbar-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M6 9l6 6 6-6" />
             </svg>
@@ -186,7 +186,7 @@ export default function App() {
         {!inSession && <PositionReadout />}
         <div className="stage-foot">
           <Progress />
-          <footer className="disclaimer">Frank is an educational prototype. It does not give medical advice.</footer>
+          <footer className="disclaimer">Lumen is an educational prototype. It does not give medical advice.</footer>
         </div>
       </main>
       <SplitHandle
