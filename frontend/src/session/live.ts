@@ -71,6 +71,8 @@ export class LiveSessions {
   private readonly sent = new Map<string, number>();
   /** Animations the tutor has been asked to rewrite, as "run id/part id". Each gets one go. */
   private readonly repairs = new Set<string>();
+  /** Parts of each play-through that arrived but didn't fit the format, by run id. They count as had, so the backend moves on past them. */
+  private readonly refused = new Map<string, number>();
 
   constructor(player: PlayerStore, api: SessionApi = backend, status: AnimationStatusStore = animationStatus) {
     this.player = player;
@@ -257,16 +259,20 @@ export class LiveSessions {
 
   /** Fetch the next part and add it. With `mayBeNone`, no part left is not an error; returns whether a part came. */
   private async fetchPart(runId: string | null, mayBeNone = false): Promise<boolean> {
-    const sessionId = this.player.getState().session?.session_id;
-    if (!sessionId) return false;
-    const reply = (await this.watching(sessionId, () => this.api.nextPart(sessionId))) as { part?: unknown; plan?: unknown } | null;
+    const session = this.player.getState().session;
+    if (!session) return false;
+    const sessionId = session.session_id;
+    const have = session.parts.length + (runId === null ? 0 : (this.refused.get(runId) ?? 0));
+    const reply = (await this.watching(sessionId, () => this.api.nextPart(sessionId, have))) as { part?: unknown; plan?: unknown } | null;
     // The student may have opened another session while this was on its way.
     if (!this.isCurrent(runId)) return false;
     if (reply?.part == null) {
       if (mayBeNone) return false;
       throw new Error("The backend has no more parts for this session.");
     }
-    mustFit(checkPart(reply.part), "a part");
+    const problems = checkPart(reply.part);
+    if (problems.length > 0 && runId !== null) this.refused.set(runId, (this.refused.get(runId) ?? 0) + 1);
+    mustFit(problems, "a part");
     if (Array.isArray(reply.plan)) this.player.setPlan(reply.plan as PlanItem[]);
     this.player.addPart(reply.part as Part);
     return true;

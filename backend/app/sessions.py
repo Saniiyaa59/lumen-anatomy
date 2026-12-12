@@ -54,6 +54,7 @@ from app.session_schemas import (
     CodeAnimation,
     MultipleChoice,
     NextReply,
+    NextRequest,
     OpeningAnswer,
     Part,
     PlanItem,
@@ -724,12 +725,19 @@ def chat(session_id: str, body: ChatRequest) -> ChatReply:
 
 
 @router.post("/{session_id}/next")
-def next_part(session_id: str) -> NextReply:
-    """The next part of the session, or `done` once there are no more."""
+def next_part(session_id: str, body: NextRequest | None = None) -> NextReply:
+    """The next part of the session, or `done` once there are no more.
+
+    With `have`, a part already sent that the browser never got (it opened another
+    session while the reply was on its way, or the connection dropped) is sent again,
+    instead of the tutor moving on past it.
+    """
     session = _find(session_id)
     with session.lock:
         if session.question is not None:
             raise HTTPException(status_code=409, detail="The tutor is waiting for an answer to its question before it plans.")
+        if body is not None and body.have < len(session.sent):
+            return NextReply(part=session.sent[body.have], plan=session.tutor.plan(), done=False)
         try:
             part = session.tutor.next_part(session.answers)
             if part is not None:

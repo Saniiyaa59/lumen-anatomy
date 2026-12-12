@@ -596,6 +596,12 @@ StudentAnswer = ClickAnswer | ChoiceAnswer  # told apart by their fields: a clic
 # Replies that are not part of a recorded session.
 
 
+class NextRequest(_Model):
+    """What the browser already holds, so a part that never reached it is sent again rather than skipped."""
+
+    have: int = Field(ge=0)  # how many of the session's parts the browser has
+
+
 class NextReply(_Model):
     part: Part | None  # null once every part has been sent
     plan: list[PlanItem]

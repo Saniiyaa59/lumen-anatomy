@@ -160,6 +160,21 @@ def test_parts_arrive_one_at_a_time_in_plan_order_then_done():
     assert after == {"part": None, "plan": SAMPLE["plan"], "done": True}
 
 
+def test_a_part_the_browser_never_got_is_sent_again_not_skipped():
+    session_id = start().json()["session_id"]
+    first = client.post(f"/api/sessions/{session_id}/next", json={"have": 0}).json()["part"]
+    client.post(f"/api/sessions/{session_id}/next", json={"have": 1})  # this reply is lost on its way
+    again = client.post(f"/api/sessions/{session_id}/next", json={"have": 1}).json()
+    assert first == SAMPLE["parts"][0]
+    assert again["part"] == SAMPLE["parts"][1] and again["done"] is False
+    assert client.post(f"/api/sessions/{session_id}/next", json={"have": 2}).json()["part"] == SAMPLE["parts"][2]
+
+
+def test_next_refuses_a_negative_count():
+    session_id = start().json()["session_id"]
+    assert client.post(f"/api/sessions/{session_id}/next", json={"have": -1}).status_code == 422
+
+
 def test_two_sessions_keep_their_own_place():
     first = start().json()["session_id"]
     second = start().json()["session_id"]

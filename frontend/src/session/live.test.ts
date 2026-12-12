@@ -103,6 +103,14 @@ describe("LiveSessions", () => {
     expect(currentPart(player.getState())?.id).toBe("left-divides");
   });
 
+  it("says how many parts it holds when it asks for the next, so a lost one is sent again", async () => {
+    const { api, live } = fakeBackend();
+    await live.start("Prepare me", null);
+    expect(api.nextPart).toHaveBeenLastCalledWith(expect.any(String), 0);
+    await live.advance();
+    expect(api.nextPart).toHaveBeenLastCalledWith(expect.any(String), 1);
+  });
+
   it("does not fetch again for a part it already holds", async () => {
     const { api, player, live } = fakeBackend();
     await live.start("Prepare me", null);
@@ -203,6 +211,7 @@ describe("LiveSessions", () => {
 
     await live.advance();
     expect(api.nextPart).toHaveBeenCalledTimes(2);
+    expect(api.nextPart).toHaveBeenLastCalledWith(expect.any(String), 1); // the refused part counts as had, so it isn't sent again
     expect(player.getState()).toMatchObject({ error: null, index: 0 });
     expect(currentPart(player.getState())?.id).toBe("origins");
   });

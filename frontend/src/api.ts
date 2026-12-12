@@ -162,8 +162,9 @@ export function chat(sessionId: string, message: ChatMessage): Promise<unknown> 
   return post(`/api/sessions/${sessionId}/chat`, message)
 }
 
-export function nextPart(sessionId: string): Promise<unknown> {
-  return post(`/api/sessions/${sessionId}/next`)
+/** The session's next part. `have` is how many of its parts are already on screen, so one that never arrived is sent again. */
+export function nextPart(sessionId: string, have: number): Promise<unknown> {
+  return post(`/api/sessions/${sessionId}/next`, { have })
 }
 
 /** Tell the backend that a part's animation stopped, and why. It answers with the part rewritten, or refuses if nothing can be done. */
