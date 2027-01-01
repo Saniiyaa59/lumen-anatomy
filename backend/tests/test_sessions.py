@@ -1,4 +1,5 @@
 import base64
+import threading
 import copy
 import json
 
@@ -6,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app import sessions
 from app.main import app
 from app.session_schemas import ClickAnswer, RecordedSession
 from app.sessions import MAX_NOTES_BYTES, SAMPLE_PATH, load_sample
@@ -168,6 +170,40 @@ def test_a_part_the_browser_never_got_is_sent_again_not_skipped():
     assert first == SAMPLE["parts"][0]
     assert again["part"] == SAMPLE["parts"][1] and again["done"] is False
     assert client.post(f"/api/sessions/{session_id}/next", json={"have": 2}).json()["part"] == SAMPLE["parts"][2]
+
+
+def test_a_browser_that_polls_is_told_to_ask_again_while_a_part_is_built(monkeypatch):
+    monkeypatch.setattr(sessions, "POLL_SECONDS", 0.05)
+    session_id = start().json()["session_id"]
+    tutor, built, asked = sessions._sessions[session_id].tutor, threading.Event(), []
+    give = tutor.next_part
+
+    def slow(answers):
+        asked.append(1)
+        built.wait(5)
+        return give(answers)
+
+    monkeypatch.setattr(tutor, "next_part", slow)
+    poll = lambda have: client.post(f"/api/sessions/{session_id}/next", json={"have": have, "poll": True}).json()  # noqa: E731
+    assert poll(0) == {"pending": True}
+    assert poll(0) == {"pending": True}
+    built.set()
+    monkeypatch.setattr(sessions, "POLL_SECONDS", 5)
+    assert poll(0)["part"] == SAMPLE["parts"][0]
+    assert len(asked) == 1  # asking again waits for the same part; it doesn't start another
+    assert poll(0)["part"] == SAMPLE["parts"][0]  # the reply was lost: sent again
+    assert poll(1)["part"] == SAMPLE["parts"][1]
+
+
+def test_a_part_that_fails_while_polled_gives_its_reason_and_can_be_asked_for_again(monkeypatch):
+    session_id = start().json()["session_id"]
+    tutor = sessions._sessions[session_id].tutor
+    give = tutor.next_part
+    monkeypatch.setattr(tutor, "next_part", lambda answers: 1 / 0)
+    failed = client.post(f"/api/sessions/{session_id}/next", json={"have": 0, "poll": True})
+    assert failed.status_code == 502 and "The tutor could not do that" in failed.json()["detail"]
+    monkeypatch.setattr(tutor, "next_part", give)
+    assert client.post(f"/api/sessions/{session_id}/next", json={"have": 0, "poll": True}).json()["part"] == SAMPLE["parts"][0]
 
 
 def test_next_refuses_a_negative_count():

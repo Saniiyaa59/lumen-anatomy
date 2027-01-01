@@ -32,7 +32,8 @@ With `SESSION_SOURCE=agent` and no `ACCESS_PASSWORD`, the container refuses to s
 
 ## Good to know
 
-- Railway closes a request after 5 minutes with no data. Planning takes far less. Waiting for a slow animation could come close; asking for the part again picks up where it was.
+- Allow about 1 GB of memory: the backend reaches about 0.5 GB while it works out what views show, and an animation's trial takes about 0.2 GB more. A container that runs out is killed, and the page says "The backend refused the request (502)" with no reason.
+- Railway closes a request after 5 minutes with no data. Animations can take that long, so the browser waits for parts in turns of 20 seconds.
 - A deploy restarts the app. Saved sessions survive; parts being built at that moment are built again, which costs a little.
 - To check the image on your own machine (Docker needed):
 

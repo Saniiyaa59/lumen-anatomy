@@ -162,9 +162,16 @@ export function chat(sessionId: string, message: ChatMessage): Promise<unknown> 
   return post(`/api/sessions/${sessionId}/chat`, message)
 }
 
-/** The session's next part. `have` is how many of its parts are already on screen, so one that never arrived is sent again. */
-export function nextPart(sessionId: string, have: number): Promise<unknown> {
-  return post(`/api/sessions/${sessionId}/next`, { have })
+/**
+ * The session's next part. `have` is how many of its parts are already on screen, so one that never arrived is sent again.
+ * An animation takes minutes to build, longer than a host keeps a silent request open, so the backend
+ * answers `pending` every so often and is asked again.
+ */
+export async function nextPart(sessionId: string, have: number): Promise<unknown> {
+  for (;;) {
+    const reply = await post(`/api/sessions/${sessionId}/next`, { have, poll: true })
+    if ((reply as { pending?: boolean } | null)?.pending !== true) return reply
+  }
 }
 
 /** Tell the backend that a part's animation stopped, and why. It answers with the part rewritten, or refuses if nothing can be done. */

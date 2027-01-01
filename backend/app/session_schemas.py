@@ -600,12 +600,19 @@ class NextRequest(_Model):
     """What the browser already holds, so a part that never reached it is sent again rather than skipped."""
 
     have: int = Field(ge=0)  # how many of the session's parts the browser has
+    poll: bool = False  # answer `pending` after a while instead of keeping the request open until the part is built
 
 
 class NextReply(_Model):
     part: Part | None  # null once every part has been sent
     plan: list[PlanItem]
     done: bool
+
+
+class PendingReply(_Model):
+    """To a browser that polls: the part is still being built, so ask again."""
+
+    pending: Literal[True] = True
 
 
 class RepairRequest(_Model):
