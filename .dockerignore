@@ -1,0 +1,15 @@
+# Only what the image needs goes in. Above all, never .env or data/.
+*
+!backend/app
+!backend/requirements.txt
+!backend/requirements-speech.txt
+!frontend
+!assets
+**/node_modules
+**/dist
+**/__pycache__
+**/.DS_Store
+**/*.tsbuildinfo
+**/.env*
+assets/fixtures/notes
+assets/models

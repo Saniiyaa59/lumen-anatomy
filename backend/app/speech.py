@@ -15,6 +15,7 @@ at a time, so the first one plays while the next is made.
 
 import base64
 import binascii
+import importlib.util
 import io
 import logging
 import threading
@@ -143,6 +144,10 @@ def kokoro_installed() -> bool:
     return True
 
 
+def whisper_installed() -> bool:
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
 def _download(folder: Path) -> None:
     """Fetch Kokoro's model files once, each to a temporary name first so a broken download isn't kept."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -199,6 +204,7 @@ class VoicesResponse(BaseModel):
     available: bool  # kokoro-onnx is installed; its model files may still have to be downloaded
     default: str
     voices: list[Voice]
+    microphone: bool  # faster-whisper is installed, so the chat can be spoken to
 
 
 @router.get("/voices")
@@ -208,6 +214,7 @@ def voices() -> VoicesResponse:
         available=available,
         default=DEFAULT_VOICE,
         voices=[Voice(id=key, label=label) for key, (label, _lang) in VOICES.items()] if available else [],
+        microphone=whisper_installed(),
     )
 
 

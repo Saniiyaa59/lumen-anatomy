@@ -35,7 +35,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import TypeAdapter
 
-from app import learners
+from app import access, learners
 from app.agent import EXTRA_PREFIX, PART_ADAPTER, Agent, AgentError, Brief, ChatAnswer, Checked, NoteFact, PlannedPart, Question, StepAsked, Turn, sources_used
 from app.articles import get_articles
 from app.config import REPO_ROOT, settings
@@ -618,6 +618,8 @@ def start_session(body: StartRequest) -> SessionStart | TutorQuestion:
     when they asked a question. An empty request opens the model to explore,
     with no call to Claude until they ask something.
     """
+    if settings.session_source == "agent" and (body.request.strip() or body.notes) and not access.may_start():
+        raise HTTPException(status_code=429, detail=access.SPENT_UP)
     notes = _read_pdf(body.notes.data) if body.notes else b""  # checked here, then only its size is kept
     notes_name = body.notes.filename if body.notes else None
     session_id = uuid4().hex

@@ -16,6 +16,8 @@ from app.llm import ClaudeLLM
 def never_call_claude(monkeypatch):
     """Whatever .env says: sessions come from the sample, and any real request to Claude fails the test."""
     monkeypatch.setattr(sessions.settings, "session_source", "sample")
+    monkeypatch.setattr(sessions.settings, "access_password", None)
+    monkeypatch.setattr(sessions.settings, "daily_budget_usd", 0)
 
     def refuse(*args, **kwargs):
         raise AssertionError("A test tried to call the Claude API. Pass scripted replies instead (see tests/test_agent.py).")
