@@ -68,7 +68,7 @@ describe('the words read from a card', () => {
 })
 
 describe('the natural voice', () => {
-  const state = (changed: Partial<VoiceState>): VoiceState => ({ ...loadSettings(null), speaking: false, kokoro: null, kokoroFailed: false, ...changed })
+  const state = (changed: Partial<VoiceState>): VoiceState => ({ ...loadSettings(null), speaking: false, kokoro: null, kokoroFailed: false, microphone: false, ...changed })
 
   it("plays at its normal pace at the slider's default", () => {
     expect(kokoroSpeed(DEFAULT_RATE)).toBe(1)

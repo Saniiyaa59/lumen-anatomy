@@ -19,6 +19,7 @@ try:  # the HTTP library the Anthropic SDK reads replies with: httpx2 from SDK 2
 except ImportError:
     from httpx import TransportError
 
+from app.access import SPENT_UP, may_continue, record_spend
 from app.config import settings
 
 # Shown in the terminal the backend runs in, next to uvicorn's own lines.
@@ -126,6 +127,8 @@ class ClaudeLLM:
         self.client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
 
     def ask(self, *, system: str, messages: list[dict], tools: list[dict] | None = None) -> Any:
+        if not may_continue():
+            raise LLMError(SPENT_UP)
         request: dict[str, Any] = {
             "model": self.model,
             "max_tokens": MAX_TOKENS,
@@ -151,6 +154,7 @@ class ClaudeLLM:
             raise LLMError(f"The Claude API refused the request ({error.status_code}): {error.message}") from None
         except (anthropic.APIConnectionError, TransportError):
             raise LLMError("The connection to the Claude API kept dropping. Check the internet connection and try again.") from None
+        record_spend(response.usage)  # before anything below throws the reply away: it is paid for all the same
         if response.stop_reason == "refusal":
             raise LLMError("Claude declined this request.")
         if response.stop_reason == "max_tokens":

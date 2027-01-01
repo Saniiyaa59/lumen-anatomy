@@ -26,7 +26,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from typing import Any, Protocol
@@ -35,7 +35,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import TypeAdapter
 
-from app import learners
+from app import access, learners
 from app.agent import EXTRA_PREFIX, PART_ADAPTER, Agent, AgentError, Brief, ChatAnswer, Checked, NoteFact, PlannedPart, Question, StepAsked, Turn, sources_used
 from app.articles import get_articles
 from app.config import REPO_ROOT, settings
@@ -55,6 +55,7 @@ from app.session_schemas import (
     MultipleChoice,
     NextReply,
     NextRequest,
+    PendingReply,
     OpeningAnswer,
     Part,
     PlanItem,
@@ -86,6 +87,9 @@ log = logging.getLogger("uvicorn.error")
 
 # Parts are built ahead of the student on these threads.
 _builders = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lumen-build")
+# Wait for parts on behalf of browsers that poll. They mostly sleep, so there can be many.
+_waiters = ThreadPoolExecutor(max_workers=32, thread_name_prefix="lumen-wait")
+POLL_SECONDS = 20  # how long a polling browser's request is kept open
 # Parts built ahead of the student, side by side. Two keeps the next one ready even when
 # the student moves on quickly. Parts built at the same time can't see each other's wording,
 # and a plan changed in chat wastes what was built for it, so it is not more.
@@ -323,6 +327,8 @@ class Session:
     touched: float = field(default_factory=time.monotonic)  # when a request last found it, for letting go of idle sessions
     # One request at a time per session: building and replanning change its state.
     lock: threading.Lock = field(default_factory=threading.Lock)
+    # The next part being waited for on behalf of a browser that polls, by how many parts it has (next_part).
+    fetching: dict[int, "Future[NextReply]"] = field(default_factory=dict)
 
 
 # Sessions in use, so each request needn't read the store. Every one is also saved there.
@@ -618,6 +624,8 @@ def start_session(body: StartRequest) -> SessionStart | TutorQuestion:
     when they asked a question. An empty request opens the model to explore,
     with no call to Claude until they ask something.
     """
+    if settings.session_source == "agent" and (body.request.strip() or body.notes) and not access.may_start():
+        raise HTTPException(status_code=429, detail=access.SPENT_UP)
     notes = _read_pdf(body.notes.data) if body.notes else b""  # checked here, then only its size is kept
     notes_name = body.notes.filename if body.notes else None
     session_id = uuid4().hex
@@ -725,14 +733,33 @@ def chat(session_id: str, body: ChatRequest) -> ChatReply:
 
 
 @router.post("/{session_id}/next")
-def next_part(session_id: str, body: NextRequest | None = None) -> NextReply:
+def next_part(session_id: str, body: NextRequest | None = None) -> NextReply | PendingReply:
     """The next part of the session, or `done` once there are no more.
 
     With `have`, a part already sent that the browser never got (it opened another
     session while the reply was on its way, or the connection dropped) is sent again,
     instead of the tutor moving on past it.
+
+    With `poll`, a part that takes longer than POLL_SECONDS is answered with `pending`,
+    and the browser asks again. An animation takes minutes to build, and hosts close a
+    request that stays silent that long.
     """
     session = _find(session_id)
+    if body is None or not body.poll:
+        return _next_part(session_id, session, body)
+    with _loading:
+        job = session.fetching.get(body.have)
+        if job is None:
+            job = session.fetching[body.have] = _waiters.submit(_next_part, session_id, session, body)
+    if not wait([job], timeout=POLL_SECONDS).done:
+        return PendingReply()
+    with _loading:
+        if session.fetching.get(body.have) is job:
+            del session.fetching[body.have]  # if this reply is lost, `have` gets the part sent again
+    return job.result()
+
+
+def _next_part(session_id: str, session: Session, body: NextRequest | None) -> NextReply:
     with session.lock:
         if session.question is not None:
             raise HTTPException(status_code=409, detail="The tutor is waiting for an answer to its question before it plans.")

@@ -254,6 +254,21 @@ def test_what_hides_rejects_nothing_to_look_for_and_unknown_ids():
         measure.what_hides(region, stretches=[Stretch(piece=f"{LAD}.0", start=0, to=0.9)])
 
 
+# Memory
+
+
+def test_sight_lines_are_cast_a_few_at_a_time_and_find_the_same(monkeypatch):
+    """Cast all at once, one view took 3.5 GB, enough for a host to kill the backend."""
+    points, framed = measure._subject(region, None, ["left_atrium", "left_ventricle"], None)
+    few, cast = measure._covers(region, points, framed, "anterior"), []
+    at_once = type(region.shapes)._crossed
+    monkeypatch.setattr(type(region.shapes), "_crossed", lambda self, origins, targets: cast.append(len(origins)) or at_once(self, origins, targets))
+    assert measure._covers(region, points, framed, "anterior") == few
+    assert max(cast) <= 4 and sum(cast) == len(points)
+    monkeypatch.setattr("app.region.LINES_AT_ONCE", 10_000)
+    assert measure._covers(region, points, framed, "anterior") == few
+
+
 # choose_view: the side to look from and what to hide
 
 

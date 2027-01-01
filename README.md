@@ -307,7 +307,7 @@ SESSION_SOURCE=agent
 | `KOKORO_DIR` | `data/kokoro` | Local text-to-speech voice (downloaded on first use) |
 | `SESSIONS_DB` · `SESSION_DAYS` | `data/lumen.db` · 30 | Where sessions are saved, and for how long |
 
-Every setting is described in [`.env.example`](.env.example) and [`docs/dev_setup.md`](docs/dev_setup.md).
+Every setting is described in [`.env.example`](.env.example) and [`docs/dev_setup.md`](docs/dev_setup.md). To put Lumen on the internet, see [`docs/deploy.md`](docs/deploy.md).
 
 </details>
 

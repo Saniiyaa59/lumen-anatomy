@@ -116,6 +116,12 @@ class Path3:
         return float(np.interp(distance, self.along, self.radius))
 
 
+# Sight lines cast at once. The ray caster holds every triangle whose box a line passes near, for all
+# the lines together: a whole view at once took 3.5 GB, enough for a host to kill the backend. One at a
+# time, four parts being built side by side stay within about 0.5 GB, and it is about as fast.
+LINES_AT_ONCE = 1
+
+
 class Shapes:
     """Every mesh of a region as one, with a note of which structure each triangle belongs to."""
 
@@ -143,11 +149,19 @@ class Shapes:
 
     def crossed(self, origins: np.ndarray, targets: np.ndarray) -> list[dict[str, float]]:
         """For each sight line from an origin to a target: the structures it crosses and how far along it first meets each."""
+        result: list[dict[str, float]] = []
+        for start in range(0, len(origins), LINES_AT_ONCE):
+            some = slice(start, start + LINES_AT_ONCE)
+            result += self._crossed(origins[some], targets[some])
+        return result
+
+    def _crossed(self, origins: np.ndarray, targets: np.ndarray) -> list[dict[str, float]]:
         directions = targets - origins
         distances = np.linalg.norm(directions, axis=1)
         directions = directions / distances[:, None]
         with self._casting:
             locations, ray, triangle = self.whole.ray.intersects_location(origins, directions, multiple_hits=True)
+        locations = np.reshape(locations, (-1, 3))  # lines that meet nothing come back as a flat empty array
         met = np.linalg.norm(locations - origins[ray], axis=1)
         result: list[dict[str, float]] = [{} for _ in origins]
         for line, distance, face in zip(ray, met, triangle):

@@ -25,9 +25,11 @@ refused at hand-in, see `forbidden_names`), which stops accidents and not intent
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Any, Callable, Sequence
@@ -125,6 +127,33 @@ def try_animation(
     return result.problems
 
 
+# The code under trial was written by Claude, and what a student typed can sway what Claude writes. Reading it for
+# forbidden names is no fence (`"pro" + "cess"` gets past), so the process it runs in has nothing worth reaching: none
+# of the backend's environment, where a deployed copy keeps its API key, and no files but the ones it needs. It can
+# still use the network, but holds nothing to send there.
+PASSED_ON = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR")
+MEMORY_MB = 512
+
+
+@cache
+def _fence(node: str) -> tuple[str, ...]:
+    """Node's flags that keep the trial to reading the frontend and the assets: no writing, no other programs."""
+    # --allow-addons because Vite's bundler is a native module.
+    # Vite also looks for these two in every folder above, and stops if it may not.
+    workspace = [folder / name for folder in FRONTEND.parents for name in ("pnpm-workspace.yaml", "lerna.json")]
+    flags = ("--permission", "--allow-addons", *(f"--allow-fs-read={path}" for path in (FRONTEND, REPO_ROOT / "assets", *workspace)))
+    memory = f"--max-old-space-size={MEMORY_MB}"
+    if subprocess.run([node, *flags, "-e", ""], capture_output=True).returncode != 0:  # Node before 22.13
+        log.warning("This Node can't limit what an animation's trial may read. Update Node to 22.13 or later.")
+        return (memory,)
+    return (memory, "--disable-warning=SecurityWarning", *flags)
+
+
+def _as_nobody() -> dict[str, Any]:
+    """In a container the backend is root; the trial needn't be."""
+    return {"user": "nobody", "group": "nogroup", "extra_groups": []} if sys.platform == "linux" and os.geteuid() == 0 else {}
+
+
 def run_trial(code: str, seconds: Sequence[float], region: Region, skills: Sequence[dict[str, str]] = (), trace: bool = False) -> TrialResult | None:
     """Run an animation's code through every step: what is wrong with it and what each step showed, or None if it could not be tried.
 
@@ -139,7 +168,10 @@ def run_trial(code: str, seconds: Sequence[float], region: Region, skills: Seque
         return None
     trial = json.dumps({"code": code, "steps": len(seconds), "seconds": list(seconds), "bounds": _bounds(region), "skills": [dict(skill) for skill in skills], "trace": trace})
     try:
-        ran = subprocess.run([node, str(SCRIPT)], input=trial, capture_output=True, text=True, encoding="utf-8", cwd=FRONTEND, timeout=TIMEOUT_SECONDS)
+        ran = subprocess.run(
+            [node, *_fence(node), str(SCRIPT)], input=trial, capture_output=True, text=True, encoding="utf-8", cwd=FRONTEND, timeout=TIMEOUT_SECONDS,
+            env={name: os.environ[name] for name in PASSED_ON if name in os.environ}, **_as_nobody(),
+        )  # fmt: skip
     except subprocess.TimeoutExpired:
         return TrialResult([f"The code was still running after {TIMEOUT_SECONDS} s of a trial that takes about one: a loop in it never ends, or does far too much work on each frame."], [])
     except OSError as error:

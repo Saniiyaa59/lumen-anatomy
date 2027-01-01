@@ -836,6 +836,8 @@ function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const blocked = (inSession && !onReply) || busy;
+  const { microphone } = useVoice();
+  useEffect(() => void loadKokoroVoices(), []); // it also says whether there is a microphone to offer
   const voice = useVoiceInput((said) => {
     setText((typed) => (typed.trim() === "" ? said : `${typed.trimEnd()} ${said}`));
     box.current?.focus();
@@ -954,7 +956,7 @@ function Composer({
           placeholder={label}
           aria-label={label}
         />
-        {canRecord() && (
+        {microphone && canRecord() && (
           <button
             type="button"
             className="composer-icon composer-mic"

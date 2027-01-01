@@ -13,6 +13,13 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore", env_ignore_empty=True)
 
     frontend_origin: str = "http://localhost:5173"
+    # The built frontend (frontend/dist), for the backend to serve itself when deployed. Empty: Vite serves it.
+    site_dir: Path | None = None
+    # A copy on the internet (app/access.py): the password visitors share, whether the app may run the agent without
+    # one, and about how many dollars a day may go on Claude (0 is no limit).
+    access_password: str | None = None
+    require_password: bool = False
+    daily_budget_usd: float = 0
     registry_path: Path = REPO_ROOT / "assets" / "structures.json"
 
     # Where a study session's parts come from. "sample" is free; "agent" calls Claude and costs money per session.

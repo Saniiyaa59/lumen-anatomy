@@ -1,6 +1,6 @@
 """Where study sessions are kept between requests and across restarts.
 
-One SQLite file (data/lumen.db by default) with two tables, each holding one row
+One SQLite file (data/lumen.db by default) with four tables, each holding one row
 per id: when it last changed, and everything about it as JSON.
 
   sessions  one row per session; sessions.py decides what goes in the JSON.
@@ -8,6 +8,8 @@ per id: when it last changed, and everything about it as JSON.
             to session; learners.py decides what goes in the JSON.
   notes     the text of each page of a session's notes, under the session's id.
             Saved once, apart from the session, which is saved after every request.
+  spending  about what was spent on Claude each day, under the date (access.py).
+            Only kept when DAILY_BUDGET_USD is set.
 
 This module only reads and writes rows. Look inside with:
 
@@ -25,7 +27,7 @@ from typing import Any
 from app.config import REPO_ROOT, settings
 
 
-TABLES = ("sessions", "learners", "notes")
+TABLES = ("sessions", "learners", "notes", "spending")
 
 
 class SessionStore:

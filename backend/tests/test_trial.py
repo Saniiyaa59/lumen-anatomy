@@ -154,3 +154,19 @@ def test_the_sample_animation_shows_what_each_step_names():
     part = next(part for part in load_sample().parts if part.kind == "code_animation")
     result = run_trial(part.code, [s.seconds for s in part.steps], region)
     assert unshown_steps([[statement.text for statement in s.statements] for s in part.steps], result.steps, region) == []
+
+
+@needs_node
+def test_code_that_gets_past_the_name_check_finds_nothing_worth_taking(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a-made-up-key")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("a-made-up-secret")
+    reach = 'const p = ([])["constr" + "uctor"]["constr" + "uctor"]("return pro" + "cess")();'
+    assert forbidden_names(reach) == []  # the check on names alone doesn't see it
+
+    found = try_animation(f'{reach} throw new Error("key: " + p.env.ANTHROPIC_API_KEY);', [5], region)
+    assert "key: undefined" in found[0]
+    found = try_animation(f'{reach} p.getBuiltinModule("node:fs").readFileSync({str(secret)!r}); return () => {{}};', [5], region)
+    assert "Access to this API has been restricted" in found[0]
+    found = try_animation(f'{reach} p.getBuiltinModule("node:child_process").execSync("id"); return () => {{}};', [5], region)
+    assert "Access to this API has been restricted" in found[0]

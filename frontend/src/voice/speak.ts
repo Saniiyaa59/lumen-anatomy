@@ -51,6 +51,8 @@ export interface VoiceState extends VoiceSettings {
   kokoro: KokoroVoice[] | null
   /** Kokoro failed just now, so the browser voice read instead. */
   kokoroFailed: boolean
+  /** The backend can turn speech into text, so the microphone is worth showing. */
+  microphone: boolean
 }
 
 type VoiceInfo = Pick<SpeechSynthesisVoice, 'name' | 'lang'>
@@ -140,7 +142,7 @@ export function sentences(text: string): string[] {
   return joined
 }
 
-let state: VoiceState = { ...(typeof window !== 'undefined' ? loadSettings() : loadSettings(null)), speaking: false, kokoro: null, kokoroFailed: false }
+let state: VoiceState = { ...(typeof window !== 'undefined' ? loadSettings() : loadSettings(null)), speaking: false, kokoro: null, kokoroFailed: false, microphone: false }
 const listeners = new Set<() => void>()
 // Each speak() bumps this, so the sentences of something cut off don't go on to the next.
 let reading = 0
@@ -171,11 +173,11 @@ function chosenVoice(): SpeechSynthesisVoice | null {
 
 let kokoroAsked: Promise<void> | null = null
 
-/** Ask the backend once which Kokoro voices it has; none if it can't be reached. */
+/** Ask the backend once which Kokoro voices it has, and whether it can hear; neither if it can't be reached. */
 export function loadKokoroVoices(): Promise<void> {
   kokoroAsked ??= fetch(`${API_BASE}/api/speech/voices`)
-    .then((response) => (response.ok ? (response.json() as Promise<{ available: boolean; voices: KokoroVoice[] }>) : null))
-    .then((reply) => set({ kokoro: reply?.available ? reply.voices : [] }))
+    .then((response) => (response.ok ? (response.json() as Promise<{ available: boolean; voices: KokoroVoice[]; microphone?: boolean }>) : null))
+    .then((reply) => set({ kokoro: reply?.available ? reply.voices : [], microphone: reply?.microphone === true }))
     .catch(() => {
       set({ kokoro: [] })
       kokoroAsked = null // ask again next time; the backend may be starting
